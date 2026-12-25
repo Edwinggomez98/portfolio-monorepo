@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
+import { environment } from '../../../../environments/environment';
 
 @Component({
   selector: 'app-erp-login',
@@ -66,20 +67,41 @@ import { ErpAuthService } from '../../../infrastructure/services/erp-auth.servic
           @if (demoMode() && demo()) {
             <div class="mt-5 rounded-lg border border-dashed border-gray-300 dark:border-gray-700 p-3 text-xs text-gray-500 dark:text-gray-400">
               <p class="font-semibold text-gray-700 dark:text-gray-300 mb-1">Demo credentials</p>
-              <button
-                type="button"
-                (click)="useDemo('admin')"
-                class="block w-full text-left hover:text-primary dark:hover:text-accent transition-colors"
-              >
-                Demo admin: {{ demo()!.admin!.username || demo()!.admin!.email }} / {{ demo()!.admin!.password }}
-              </button>
-              <button
-                type="button"
-                (click)="useDemo('seller')"
-                class="block w-full text-left hover:text-primary dark:hover:text-accent transition-colors"
-              >
-                Demo seller: {{ demo()!.seller!.username || demo()!.seller!.email }} / {{ demo()!.seller!.password }}
-              </button>
+              @if (isDev) {
+                <p class="mb-2">Fields were prefilled for you — just hit <span class="font-semibold">Sign in</span>.</p>
+              }
+              <div class="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  (click)="useDemo('admin')"
+                  class="text-left hover:text-primary dark:hover:text-accent transition-colors"
+                >
+                  Demo admin: {{ demo()!.admin!.username || demo()!.admin!.email }} / {{ demo()!.admin!.password }}
+                </button>
+                <button
+                  type="button"
+                  (click)="copyDemo('admin')"
+                  class="shrink-0 rounded border border-gray-300 dark:border-gray-600 px-2 py-0.5 hover:text-primary dark:hover:text-accent transition-colors"
+                >
+                  {{ copied() === 'admin' ? 'Copied' : 'Copy' }}
+                </button>
+              </div>
+              <div class="flex items-center justify-between gap-2 mt-1">
+                <button
+                  type="button"
+                  (click)="useDemo('seller')"
+                  class="text-left hover:text-primary dark:hover:text-accent transition-colors"
+                >
+                  Demo seller: {{ demo()!.seller!.username || demo()!.seller!.email }} / {{ demo()!.seller!.password }}
+                </button>
+                <button
+                  type="button"
+                  (click)="copyDemo('seller')"
+                  class="shrink-0 rounded border border-gray-300 dark:border-gray-600 px-2 py-0.5 hover:text-primary dark:hover:text-accent transition-colors"
+                >
+                  {{ copied() === 'seller' ? 'Copied' : 'Copy' }}
+                </button>
+              </div>
             </div>
           }
         </div>
@@ -97,8 +119,11 @@ export class ErpLoginComponent {
 
   email = '';
   password = '';
+  /** true en dev (ng serve); en producción no se autocompletan los campos. */
+  readonly isDev = !environment.production;
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  readonly copied = signal<'admin' | 'seller' | null>(null);
   readonly demoMode = signal(false);
   readonly demo = signal<{
     demoMode: boolean;
@@ -111,6 +136,11 @@ export class ErpLoginComponent {
       next: (res) => {
         this.demoMode.set(!!res.demoMode);
         this.demo.set(res as never);
+        // En development (y con DEMO_MODE=true) dejamos los campos listos para entrar.
+        if (this.isDev && res.demoMode && res.admin) {
+          this.email = res.admin.username || res.admin.email;
+          this.password = res.admin.password;
+        }
       },
       error: () => {
         // Si el endpoint falla (p. ej. DEMO_MODE off), no mostramos credenciales.
@@ -125,6 +155,19 @@ export class ErpLoginComponent {
     if (!entry) return;
     this.email = entry.username || entry.email;
     this.password = entry.password;
+  }
+
+  copyDemo(role: 'admin' | 'seller'): void {
+    const creds = this.demo();
+    const entry = role === 'admin' ? creds?.admin : creds?.seller;
+    if (!entry) return;
+    const user = entry.username || entry.email;
+    void navigator.clipboard?.writeText(`${user} / ${entry.password}`).then(() => {
+      this.copied.set(role);
+      setTimeout(() => {
+        if (this.copied() === role) this.copied.set(null);
+      }, 1500);
+    });
   }
 
   submit(): void {

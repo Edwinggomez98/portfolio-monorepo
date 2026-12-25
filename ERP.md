@@ -172,6 +172,7 @@ DEMO_PASSWORD=j3kl12j53425o
 
 - Si `DEMO_MODE=true`, el login muestra en texto pequeño: `Demo: admin / j3kl12j53425o`.
 - Si `DEMO_MODE=false`, el bloque de credenciales no se renderiza y el backend no acepta esas credenciales como atajo.
+- En **development** (`environment.production === false`) y con `DEMO_MODE=true`, los campos email/password se **autocompletan** con el admin de demo al cargar el login. En **producción** no se autocompletan: solo se muestra el bloque con las credenciales y botones de copiar/pegar.
 - El usuario admin de demo se siembra en el script de seed con contraseña hasheada.
 
 ### Lo que NO debes hacer
