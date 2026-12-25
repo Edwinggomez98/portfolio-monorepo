@@ -1,0 +1,164 @@
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { DataSource, IsNull, Repository } from 'typeorm';
+import { ErpProductEntity } from '../entities/erp-product.entity';
+import { ErpInventoryMoveEntity } from '../entities/erp-inventory-move.entity';
+import {
+  AdjustStockInput,
+  CreateProductInput,
+  ProductRepository,
+  UpdateProductInput,
+} from '../../../../../application/ports/output/product-repository.port';
+import { Product } from '../../../../../domain/models/product.model';
+import {
+  DomainConflictError,
+  DomainNotFoundError,
+  InsufficientStockError,
+} from '../../../../../domain/exceptions/domain.exceptions';
+
+@Injectable()
+export class TypeOrmProductRepository implements ProductRepository {
+  constructor(
+    @InjectRepository(ErpProductEntity)
+    private readonly repo: Repository<ErpProductEntity>,
+    private readonly dataSource: DataSource,
+  ) {}
+
+  async findAll(includeArchived = false): Promise<Product[]> {
+    const rows = await this.repo.find({
+      where: includeArchived ? {} : { archivedAt: IsNull() },
+      order: { name: 'ASC' },
+    });
+    return rows.map((r) => this.toDomain(r));
+  }
+
+  async findById(id: number): Promise<Product | null> {
+    const row = await this.repo.findOneBy({ id });
+    return row ? this.toDomain(row) : null;
+  }
+
+  async findBySku(sku: string): Promise<Product | null> {
+    const row = await this.repo.findOneBy({ sku });
+    return row ? this.toDomain(row) : null;
+  }
+
+  /**
+   * Crea producto + movimiento IN inicial en una sola transacción.
+   * El autor del movimiento es el usuario autenticado (nunca 0).
+   */
+  async create(input: CreateProductInput): Promise<Product> {
+    return this.dataSource.transaction(async (manager) => {
+      const productRepo = manager.getRepository(ErpProductEntity);
+      const existing = await productRepo.findOneBy({ sku: input.sku });
+      if (existing) {
+        throw new DomainConflictError(`Ya existe un producto con SKU ${input.sku}`);
+      }
+
+      const row = productRepo.create({
+        sku: input.sku,
+        name: input.name,
+        description: input.description ?? null,
+        priceCents: input.priceCents,
+        stock: input.stock,
+        minStock: input.minStock,
+      });
+      const saved = await productRepo.save(row);
+
+      if (input.stock > 0) {
+        const moveRepo = manager.getRepository(ErpInventoryMoveEntity);
+        await moveRepo.save(
+          moveRepo.create({
+            productId: saved.id,
+            type: 'IN',
+            qty: input.stock,
+            reason: 'Stock inicial',
+            refOrderId: null,
+            createdBy: input.createdBy,
+          }),
+        );
+      }
+
+      return this.toDomain(saved);
+    });
+  }
+
+  async update(id: number, input: UpdateProductInput): Promise<Product> {
+    const row = await this.repo.findOneBy({ id });
+    if (!row || row.archivedAt) {
+      throw new DomainNotFoundError(`Producto ${id} no encontrado`);
+    }
+    if (input.name !== undefined) row.name = input.name;
+    if (input.description !== undefined) row.description = input.description;
+    if (input.priceCents !== undefined) row.priceCents = input.priceCents;
+    if (input.minStock !== undefined) row.minStock = input.minStock;
+    const saved = await this.repo.save(row);
+    return this.toDomain(saved);
+  }
+
+  async archive(id: number): Promise<void> {
+    const row = await this.repo.findOneBy({ id });
+    if (!row) throw new DomainNotFoundError(`Producto ${id} no encontrado`);
+    if (row.archivedAt) return;
+    row.archivedAt = new Date();
+    await this.repo.save(row);
+  }
+
+  /**
+   * Ajuste manual de stock (IN/OUT) atómico:
+   * bloquea la fila del producto, valida stock si es OUT, actualiza stock e
+   * inserta el movimiento en el libro mayor dentro de la misma transacción.
+   */
+  async adjustStock(id: number, input: AdjustStockInput): Promise<Product> {
+    return this.dataSource.transaction(async (manager) => {
+      const locked: Array<{ id: number; stock: number; archived_at: Date | null }> =
+        await manager.query(
+          'SELECT id, stock, archived_at FROM erp_products WHERE id = $1 FOR UPDATE',
+          [id],
+        );
+      const current = locked[0];
+      if (!current || current.archived_at) {
+        throw new DomainNotFoundError(`Producto ${id} no encontrado`);
+      }
+
+      const delta = input.type === 'IN' ? input.qty : -input.qty;
+      if (current.stock + delta < 0) {
+        throw new InsufficientStockError(id, input.qty, current.stock);
+      }
+
+      await manager.query(
+        'UPDATE erp_products SET stock = stock + $1::int, updated_at = now() WHERE id = $2::int',
+        [delta, id],
+      );
+
+      const moveRepo = manager.getRepository(ErpInventoryMoveEntity);
+      await moveRepo.save(
+        moveRepo.create({
+          productId: id,
+          type: input.type,
+          qty: input.qty,
+          reason: input.reason,
+          refOrderId: null,
+          createdBy: input.createdBy,
+        }),
+      );
+
+      const updated = await manager.getRepository(ErpProductEntity).findOneByOrFail({ id });
+      return this.toDomain(updated);
+    });
+  }
+
+  private toDomain(row: ErpProductEntity): Product {
+    return new Product(
+      row.id,
+      row.sku,
+      row.name,
+      row.description,
+      row.priceCents,
+      row.stock,
+      row.minStock,
+      row.archivedAt,
+      row.createdAt,
+      row.updatedAt,
+    );
+  }
+}

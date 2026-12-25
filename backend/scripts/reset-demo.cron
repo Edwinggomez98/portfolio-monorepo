@@ -1,0 +1,15 @@
+# Cron semanal del ERP (ERP.md §8)
+#
+# Ejecuta el reset de datos de demo todos los domingos a las 03:00.
+# Instala con: crontab -e  y pega la línea siguiente.
+#
+# Guardrails: el job se niega a correr si NODE_ENV=production o si
+# ALLOW_RESET!=true. Por eso el cron define NODE_ENV=development explícitamente
+# y ALLOW_RESET=true. En producción real NO se programa este cron.
+#
+# Backup lógico: el propio job ejecuta `pg_dump --format=custom` antes del
+# reset si ERP_BACKUP_ENABLED=true (por defecto guarda en backend/backups/).
+# Si pg_dump falla, el reset se aborta para no destruir datos sin respaldo.
+#
+# Compilar antes: npm run build
+# 0 3 * * 0 cd /path/to/portfolio-monorepo/backend && NODE_ENV=development ALLOW_RESET=true ERP_BACKUP_ENABLED=true ERP_BACKUP_DIR=/var/backups/erp /usr/bin/node dist/jobs/reset-demo.job.js >> /var/log/erp-reset.log 2>&1

@@ -1,0 +1,130 @@
+import { Component, inject, signal, OnInit } from '@angular/core';
+import { CommonModule } from '@angular/common';
+import { Router } from '@angular/router';
+import { ErpInvoicesService } from '../../../infrastructure/services/erp-invoices.service';
+import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
+import { ErpInvoice } from '../../../domain/models/erp.model';
+
+@Component({
+  selector: 'app-erp-invoices',
+  standalone: true,
+  imports: [CommonModule, CentsPipe],
+  template: `
+    <div class="space-y-5">
+      <div>
+        <h1 class="text-2xl font-bold text-gray-900 dark:text-white">Invoices</h1>
+        <p class="text-sm text-gray-500 dark:text-gray-400">
+          Consecutive numbering, frozen totals. Admin only.
+        </p>
+      </div>
+
+      @if (error()) {
+        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400">
+          {{ error() }}
+        </div>
+      }
+
+      @if (selected(); as inv) {
+        <div class="card border-2 border-primary/20 dark:border-crimson/30">
+          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div>
+              <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Invoice</p>
+              <h2 class="text-2xl font-black text-gray-900 dark:text-white">#{{ inv.number }}</h2>
+              <p class="text-sm text-gray-500 dark:text-gray-400">Order #{{ inv.orderId }} · issued {{ inv.issuedAt }}</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" (click)="printInvoice(inv)" class="btn-primary text-xs px-3 py-2">Print / PDF</button>
+              <button type="button" (click)="selected.set(null)" class="btn-outline text-xs px-3 py-2">Close</button>
+            </div>
+          </div>
+          <dl class="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm">
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">Subtotal</dt>
+              <dd class="font-mono">{{ inv.subtotalCents | cents }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">Tax ({{ inv.taxRateBps / 100 }}%)</dt>
+              <dd class="font-mono">{{ inv.taxCents | cents }}</dd>
+            </div>
+            <div>
+              <dt class="text-gray-500 dark:text-gray-400">Total</dt>
+              <dd class="font-mono font-bold text-lg">{{ inv.totalCents | cents }}</dd>
+            </div>
+          </dl>
+        </div>
+      }
+
+      <div class="card overflow-x-auto p-0">
+        <table class="w-full text-sm">
+          <thead class="bg-gray-50 dark:bg-darkbg-surface text-left text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            <tr>
+              <th class="px-4 py-3">Number</th>
+              <th class="px-4 py-3">Order</th>
+              <th class="px-4 py-3">Issued</th>
+              <th class="px-4 py-3 text-right">Subtotal</th>
+              <th class="px-4 py-3 text-right">Tax</th>
+              <th class="px-4 py-3 text-right">Total</th>
+              <th class="px-4 py-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+            @if (loading()) {
+              <tr><td colspan="7" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">Loading…</td></tr>
+            }
+            @for (inv of invoices(); track inv.id) {
+              <tr
+                (click)="selected.set(inv)"
+                class="cursor-pointer hover:bg-gray-50 dark:hover:bg-darkbg-surface text-gray-700 dark:text-gray-200"
+                [class.bg-gray-50]="selected()?.id === inv.id"
+                [class.dark:bg-darkbg-surface]="selected()?.id === inv.id"
+              >
+                <td class="px-4 py-3 font-mono font-semibold">#{{ inv.number }}</td>
+                <td class="px-4 py-3 font-mono text-xs">#{{ inv.orderId }}</td>
+                <td class="px-4 py-3">{{ inv.issuedAt }}</td>
+                <td class="px-4 py-3 text-right font-mono">{{ inv.subtotalCents | cents }}</td>
+                <td class="px-4 py-3 text-right font-mono">{{ inv.taxCents | cents }}</td>
+                <td class="px-4 py-3 text-right font-mono font-semibold">{{ inv.totalCents | cents }}</td>
+                <td class="px-4 py-3 text-right whitespace-nowrap">
+                  <button
+                    type="button"
+                    (click)="$event.stopPropagation(); printInvoice(inv)"
+                    class="text-xs text-primary dark:text-accent hover:underline"
+                  >Print / PDF</button>
+                </td>
+              </tr>
+            }
+            @if (!loading() && invoices().length === 0) {
+              <tr><td colspan="7" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No invoices issued yet.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `,
+})
+export class ErpInvoicesComponent implements OnInit {
+  private svc = inject(ErpInvoicesService);
+  private router = inject(Router);
+
+  readonly loading = signal(true);
+  readonly invoices = signal<ErpInvoice[]>([]);
+  readonly error = signal<string | null>(null);
+  readonly selected = signal<ErpInvoice | null>(null);
+
+  ngOnInit(): void {
+    this.svc.list().subscribe({
+      next: (list) => {
+        this.invoices.set(list);
+        this.loading.set(false);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.error.set('Unable to load invoices (admin only).');
+      },
+    });
+  }
+
+  printInvoice(inv: ErpInvoice): void {
+    this.router.navigate(['/erp/invoices', inv.id, 'print']);
+  }
+}

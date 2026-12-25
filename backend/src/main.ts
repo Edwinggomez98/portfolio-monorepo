@@ -4,6 +4,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { buildCorsOptions } from './cors.config';
+import { ErpDomainErrorFilter } from './infrastructure/modules/erp/erp-error.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -21,6 +22,8 @@ async function bootstrap() {
     }),
   );
 
+  app.useGlobalFilters(new ErpDomainErrorFilter());
+
   app.enableCors(buildCorsOptions());
 
   if (!isProd) {
@@ -29,6 +32,7 @@ async function bootstrap() {
       .setDescription('API del portfolio personal')
       .setVersion('1.0')
       .addApiKey({ type: 'apiKey', name: 'X-API-Key', in: 'header' }, 'api-key')
+      .addBearerAuth()
       .build();
 
     const document = SwaggerModule.createDocument(app, config);

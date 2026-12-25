@@ -7,6 +7,7 @@ import { buildTypeOrmConfig } from './database.config';
 import { ApiKeyGuard } from './infrastructure/guards/api-key.guard';
 import { DevicesModule } from './infrastructure/modules/devices/devices.module';
 import { SavedQuotesModule } from './infrastructure/modules/saved-quotes/saved-quotes.module';
+import { ErpModule } from './infrastructure/modules/erp/erp.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { SavedQuotesModule } from './infrastructure/modules/saved-quotes/saved-q
     }),
     DevicesModule,
     SavedQuotesModule,
+    ErpModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

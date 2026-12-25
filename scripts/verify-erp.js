@@ -1,0 +1,396 @@
+/**
+ * Verificación end-to-end del ERP sin Docker/Postgres:
+ * levanta el backend NestJS contra pg-mem (Postgres en memoria) y ejercita
+ * login, RBAC, productos, ajustes de stock, venta atómica, 409 por stock,
+ * transiciones, facturación, auditoría, reset idempotente y rate limit.
+ *
+ * Uso: npm run verify:erp (desde la raíz)
+ */
+const path = require('path');
+const http = require('http');
+const { spawnSync } = require('child_process');
+
+const BACKEND = path.resolve(__dirname, '..', 'backend');
+const { newDb } = require(path.join(BACKEND, 'node_modules', 'pg-mem'));
+
+const PORT = 3999;
+let passed = 0;
+
+function setupEnv() {
+  process.env.NODE_ENV = 'development';
+  process.env.PORT = String(PORT);
+  process.env.API_KEY = 'test-api-key';
+  process.env.DEMO_MODE = 'true';
+  process.env.DEMO_USER = 'admin';
+  process.env.DEMO_PASSWORD = 'j3kl12j53425a';
+  process.env.ERP_ADMIN_EMAIL = 'admin@erp.demo';
+  process.env.ERP_JWT_SECRET = 'test-erp-secret';
+  process.env.ERP_JWT_TTL = '1h';
+  process.env.ERP_TAX_RATE = '16';
+  process.env.ERP_CURRENCY = 'USD';
+  process.env.ALLOW_RESET = 'true';
+  // Evita que TypeORM intente synchronize contra pg-mem; usamos migraciones.
+  process.env.DB_SYNCHRONIZE = 'false';
+  process.env.DB_LOGGING = 'false';
+  process.env.DB_HOST = 'localhost';
+  process.env.DB_PORT = '5432';
+  process.env.DB_USERNAME = 'postgres';
+  process.env.DB_PASSWORD = 'postgres';
+  process.env.DB_NAME = 'portfolio_db';
+}
+
+/** Intercepta el driver `pg` para entregar el pool de pg-mem. */
+function installPgMem() {
+  const db = newDb({ autoCreateForeignKeyIndices: true });
+  // pg-mem no implementa todo; registramos las funciones que TypeORM/ERP piden.
+  db.public.registerFunction({
+    name: 'version',
+    returns: 'text',
+    implementation: () => 'PostgreSQL 16.0 (pg-mem)',
+  });
+  db.public.registerFunction({
+    name: 'current_database',
+    returns: 'text',
+    implementation: () => 'portfolio_db',
+  });
+  db.public.registerFunction({
+    name: 'current_schema',
+    returns: 'text',
+    implementation: () => 'public',
+  });
+  db.public.registerFunction({
+    name: 'pg_try_advisory_xact_lock',
+    args: ['integer'],
+    returns: 'boolean',
+    implementation: () => true,
+  });
+
+  const adapter = db.adapters.createPg();
+  const pgPath = require.resolve(path.join(BACKEND, 'node_modules', 'pg'));
+  const realPg = require(pgPath);
+  realPg.Pool = adapter.Pool;
+  realPg.Client = adapter.Client;
+  return { db, adapter };
+}
+
+function request(method, url, body, headers = {}) {
+  const payload = body ? JSON.stringify(body) : null;
+  const opts = {
+    method,
+    path: url,
+    host: '127.0.0.1',
+    port: PORT,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(payload ? { 'Content-Length': Buffer.byteLength(payload) } : {}),
+      ...headers,
+    },
+  };
+  return new Promise((resolve, reject) => {
+    const req = http.request(opts, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const text = Buffer.concat(chunks).toString('utf8');
+        let json = null;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = text;
+        }
+        resolve({ status: res.statusCode, body: json });
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function assert(cond, msg) {
+  if (!cond) {
+    console.error('✗ FAIL:', msg);
+    throw new Error(msg);
+  }
+  passed += 1;
+  console.log('✓', msg);
+}
+
+const bearer = (token) => ({ Authorization: `Bearer ${token}` });
+
+(async () => {
+  setupEnv();
+  installPgMem();
+
+  const { NestFactory } = require(path.join(BACKEND, 'node_modules', '@nestjs/core'));
+  const { ValidationPipe } = require(path.join(BACKEND, 'node_modules', '@nestjs/common'));
+  const { ConfigService } = require(path.join(BACKEND, 'node_modules', '@nestjs/config'));
+  const { AppModule } = require(path.join(BACKEND, 'dist', 'app.module'));
+  const { ErpDomainErrorFilter } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-error.filter'));
+  const { ErpResetService } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-reset.service'));
+
+  const app = await NestFactory.create(AppModule, { logger: ['error'] });
+  app.setGlobalPrefix('api');
+  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
+  app.useGlobalFilters(new ErpDomainErrorFilter());
+  await app.listen(PORT, '127.0.0.1');
+  console.log('Backend de verificación escuchando en', PORT);
+
+  try {
+    const resetSvc = app.get(ErpResetService);
+
+    // 1) Demo credentials desde env (sin API key: /api/erp está exento de X-API-Key)
+    const creds = await request('GET', '/api/erp/auth/demo-credentials');
+    assert(creds.status === 200 && creds.body.demoMode === true, 'demo-credentials responde sin X-API-Key');
+    assert(creds.body.admin.password === 'j3kl12j53425a', 'demo password viene de env');
+
+    // 2) Reset idempotente (dos veces seguidas deja el mismo estado)
+    const seeded = await resetSvc.reset();
+    assert(seeded.ok === true && seeded.summary.products === 5, 'reset #1 (TRUNCATE + seed) OK');
+    const seededAgain = await resetSvc.reset();
+    assert(seededAgain.ok === true && seededAgain.summary.products === 5, 'reset #2 idempotente OK');
+
+    // 3) Login
+    const loginAdmin = await request('POST', '/api/erp/auth/login', {
+      email: 'admin@erp.demo',
+      password: 'j3kl12j53425a',
+    });
+    assert(loginAdmin.status === 200 && !!loginAdmin.body.accessToken, 'login admin OK');
+    const adminToken = loginAdmin.body.accessToken;
+    assert(loginAdmin.body.role === 'admin', 'rol admin correcto');
+
+    const loginSeller = await request('POST', '/api/erp/auth/login', {
+      email: 'seller@erp.demo',
+      password: 'j3kl12j53425a',
+    });
+    assert(loginSeller.status === 200 && loginSeller.body.role === 'seller', 'login seller OK');
+    const sellerToken = loginSeller.body.accessToken;
+
+    const me = await request('GET', '/api/erp/auth/me', null, bearer(adminToken));
+    assert(me.status === 200 && me.body.role === 'admin', '/erp/auth/me devuelve usuario autenticado');
+    const adminId = me.body.id;
+
+    const badLogin = await request('POST', '/api/erp/auth/login', {
+      email: 'admin@erp.demo',
+      password: 'incorrecta',
+    });
+    assert(badLogin.status === 401, 'login con contraseña incorrecta → 401');
+
+    const noAuth = await request('GET', '/api/erp/products');
+    assert(noAuth.status === 401, 'endpoint ERP sin token → 401');
+
+    // 4) RBAC: seller no crea productos, no ve facturas/auditoría
+    const sellerCreate = await request('POST', '/api/erp/products', {
+      sku: 'SELL-1', name: 'No permitido', priceCents: 100, stock: 1,
+    }, bearer(sellerToken));
+    assert(sellerCreate.status === 403, 'seller no puede crear productos → 403');
+    const sellerInv = await request('GET', '/api/erp/invoices', null, bearer(sellerToken));
+    assert(sellerInv.status === 403, 'seller no puede ver facturas → 403');
+    const sellerAudit = await request('GET', '/api/erp/audit', null, bearer(sellerToken));
+    assert(sellerAudit.status === 403, 'seller no puede ver auditoría → 403');
+
+    // 5) Productos: seed 5, crear con stock inicial y movimiento IN del usuario real
+    const products = await request('GET', '/api/erp/products', null, bearer(adminToken));
+    assert(products.status === 200 && products.body.length === 5, 'listado de productos (5 del seed)');
+
+    const seedProduct = products.body.find((p) => p.sku === 'LAP-001');
+    assert(seedProduct.stock === 11, 'la venta de ejemplo del seed descontó stock (12 → 11)');
+    const seedMoves = await request('GET', `/api/erp/products/${seedProduct.id}/moves`, null, bearer(adminToken));
+    assert(
+      seedMoves.body.some((m) => m.type === 'OUT' && m.reason.includes('Venta demo')),
+      'libro mayor del seed registra el movimiento OUT de la venta demo',
+    );
+
+    const created = await request('POST', '/api/erp/products', {
+      sku: ' test-100 ', name: ' Producto Test ', description: 'x', priceCents: 5000, stock: 3, minStock: 1,
+    }, bearer(adminToken));
+    assert(created.status === 201 && created.body.sku === 'TEST-100', 'admin crea producto (SKU normalizado)');
+    assert(created.body.name === 'Producto Test', 'nombre normalizado (trim)');
+    assert(created.body.priceCents === 5000, 'precio en centavos (entero)');
+
+    const initialMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer(adminToken));
+    assert(
+      initialMoves.body.length === 1 &&
+      initialMoves.body[0].type === 'IN' &&
+      initialMoves.body[0].qty === 3 &&
+      initialMoves.body[0].createdBy === adminId,
+      'stock inicial registrado como movimiento IN con el userId autenticado',
+    );
+
+    const dup = await request('POST', '/api/erp/products', {
+      sku: 'TEST-100', name: 'Dup', priceCents: 100, stock: 1,
+    }, bearer(adminToken));
+    assert(dup.status === 409, 'SKU duplicado → 409');
+
+    const badSku = await request('POST', '/api/erp/products', {
+      sku: 'bad sku!', name: 'Bad', priceCents: 100, stock: 1,
+    }, bearer(adminToken));
+    assert(badSku.status === 400, 'SKU inválido → 400');
+
+    const missing = await request('GET', '/api/erp/products/99999', null, bearer(adminToken));
+    assert(missing.status === 404, 'producto inexistente → 404');
+
+    // 6) Ajustes manuales de stock (IN/OUT) atómicos y auditados
+    const adjustOut = await request('POST', `/api/erp/products/${created.body.id}/stock`, {
+      type: 'OUT', qty: 1, reason: 'Merma',
+    }, bearer(adminToken));
+    assert(adjustOut.status === 200 && adjustOut.body.stock === 2, 'ajuste OUT descuenta stock (3 → 2)');
+    const adjustIn = await request('POST', `/api/erp/products/${created.body.id}/stock`, {
+      type: 'IN', qty: 5, reason: 'Reposición proveedor',
+    }, bearer(adminToken));
+    assert(adjustIn.status === 200 && adjustIn.body.stock === 7, 'ajuste IN repone stock (2 → 7)');
+    const adjustTooMuch = await request('POST', `/api/erp/products/${created.body.id}/stock`, {
+      type: 'OUT', qty: 999, reason: 'Imposible',
+    }, bearer(adminToken));
+    assert(adjustTooMuch.status === 409 && adjustTooMuch.body.details?.available === 7, 'ajuste OUT sin stock → 409');
+
+    // 7) Pedidos: stock insuficiente 409, creación atómica descuenta y registra OUT
+    const tooMuch = await request('POST', '/api/erp/orders', {
+      customerName: 'Cliente X',
+      lines: [{ productId: created.body.id, qty: 99 }],
+    }, bearer(sellerToken));
+    assert(tooMuch.status === 409 && tooMuch.body.details?.available === 7, 'stock insuficiente → 409 con detalle');
+
+    const order = await request('POST', '/api/erp/orders', {
+      customerName: 'Cliente Y',
+      lines: [{ productId: created.body.id, qty: 2 }],
+    }, bearer(sellerToken));
+    assert(order.status === 201 && order.body.status === 'PENDING', 'seller crea pedido PENDING');
+    assert(order.body.totalCents === 10000, 'total calculado (2 × 5000)');
+
+    const afterOrder = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    assert(afterOrder.body.stock === 5, 'stock descontado (7 - 2 = 5)');
+
+    const orderMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer(sellerToken));
+    assert(
+      orderMoves.status === 200 &&
+      orderMoves.body.some((m) => m.type === 'OUT' && m.qty === 2 && m.refOrderId === order.body.id),
+      'movimiento OUT registrado con refOrderId (lectura permitida a seller)',
+    );
+
+    // 8) Transiciones: solo admin, máquina de estados, factura atómica
+    const sellerTransition = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, bearer(sellerToken));
+    assert(sellerTransition.status === 403, 'seller no puede cambiar estado → 403');
+
+    const invalid = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'SHIPPED' }, bearer(adminToken));
+    assert(invalid.status === 422, 'transición inválida PENDING→SHIPPED → 422');
+
+    const paid = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, bearer(adminToken));
+    assert(paid.status === 200 && paid.body.status === 'PAID', 'pedido pasa a PAID');
+
+    const invoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer(adminToken));
+    assert(invoice.status === 200 && invoice.body && invoice.body.number === 1, 'factura emitida con número consecutivo (#1)');
+    assert(
+      invoice.body.subtotalCents === 10000 &&
+      invoice.body.taxCents === 1600 &&
+      invoice.body.totalCents === 11600,
+      'impuestos calculados (16%) y totales congelados',
+    );
+
+    const sellerInvoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer(sellerToken));
+    assert(sellerInvoice.status === 403, 'seller no puede ver la factura del pedido → 403');
+
+    const adminInvoices = await request('GET', '/api/erp/invoices', null, bearer(adminToken));
+    assert(adminInvoices.status === 200 && adminInvoices.body.length === 1 && adminInvoices.body[0].number === 1, 'admin lista facturas');
+    const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body[0].id}`, null, bearer(sellerToken));
+    assert(sellerInvoiceById.status === 403, 'seller no puede ver factura por id → 403');
+
+    const refunded = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'REFUNDED' }, bearer(adminToken));
+    assert(refunded.status === 200 && refunded.body.status === 'REFUNDED', 'PAID→REFUNDED permitido');
+    const afterRefund = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'SHIPPED' }, bearer(adminToken));
+    assert(afterRefund.status === 422, 'REFUNDED→SHIPPED rechazado (422)');
+
+    // 9) Cancelar PENDING repone stock y deja movimiento IN
+    const order2 = await request('POST', '/api/erp/orders', {
+      customerName: 'Cliente Z',
+      lines: [{ productId: created.body.id, qty: 3 }],
+    }, bearer(sellerToken));
+    assert(order2.status === 201, 'segundo pedido creado');
+    const stockAfterOrder2 = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    assert(stockAfterOrder2.body.stock === 2, 'stock 5 - 3 = 2');
+    const cancelled = await request('POST', `/api/erp/orders/${order2.body.id}/status`, { status: 'CANCELLED' }, bearer(adminToken));
+    assert(cancelled.status === 200 && cancelled.body.status === 'CANCELLED', 'PENDING→CANCELLED permitido');
+    const stockAfterCancel = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    assert(stockAfterCancel.body.stock === 5, 'cancelación repone stock (2 + 3 = 5)');
+    const cancelMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer(adminToken));
+    assert(
+      cancelMoves.body.some((m) => m.type === 'IN' && m.qty === 3 && m.refOrderId === order2.body.id && m.createdBy === adminId),
+      'cancelación registra movimiento IN con actor admin',
+    );
+
+    // 10) Archivar = soft delete (luego se verifica en auditoría)
+    const archive = await request('DELETE', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    assert(archive.status === 204, 'archivar producto → 204');
+    const listAfter = await request('GET', '/api/erp/products', null, bearer(adminToken));
+    assert(!listAfter.body.some((p) => p.id === created.body.id), 'producto archivado no aparece en listado');
+
+    // 11) Auditoría
+    const audit = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+    const actions = audit.body.map((a) => a.action);
+    assert(
+      ['LOGIN', 'PRODUCT_CREATE', 'STOCK_ADJUST', 'ORDER_CREATE', 'ORDER_STATUS', 'INVOICE_ISSUE', 'PRODUCT_ARCHIVE'].every((a) =>
+        actions.includes(a),
+      ),
+      'auditoría registra login, productos, stock, pedidos, factura y archivado',
+    );
+
+    // 12) Guardrail del reset: con NODE_ENV=production se rechaza
+    const cfg = app.get(ConfigService);
+    const originalGet = cfg.get.bind(cfg);
+    cfg.get = ((key) => (key === 'NODE_ENV' ? 'production' : originalGet(key)));
+    let blocked = false;
+    try {
+      resetSvc.assertCanReset();
+    } catch {
+      blocked = true;
+    }
+    cfg.get = originalGet;
+    assert(blocked, 'reset bloqueado si NODE_ENV=production');
+
+    cfg.get = ((key) => (key === 'ALLOW_RESET' ? 'false' : originalGet(key)));
+    blocked = false;
+    try {
+      resetSvc.assertCanReset();
+    } catch {
+      blocked = true;
+    }
+    cfg.get = originalGet;
+    assert(blocked, 'reset bloqueado si ALLOW_RESET!=true');
+
+    // 12b) El job compilado del cron aplica los mismos guardrails sin tocar la DB
+    const jobPath = path.join(BACKEND, 'dist', 'jobs', 'reset-demo.job.js');
+    const prodJob = spawnSync(process.execPath, [jobPath], {
+      cwd: BACKEND,
+      env: { ...process.env, NODE_ENV: 'production', ALLOW_RESET: 'true' },
+      encoding: 'utf8',
+    });
+    assert(prodJob.status === 2 && /production/.test(`${prodJob.stdout}${prodJob.stderr}`), 'job de cron se niega en producción (exit 2)');
+
+    const noAllowJob = spawnSync(process.execPath, [jobPath], {
+      cwd: BACKEND,
+      env: { ...process.env, NODE_ENV: 'development', ALLOW_RESET: 'false' },
+      encoding: 'utf8',
+    });
+    assert(noAllowJob.status === 2 && /ALLOW_RESET/.test(`${noAllowJob.stdout}${noAllowJob.stderr}`), 'job de cron se niega si ALLOW_RESET!=true (exit 2)');
+
+    const jobRuns = await resetSvc.jobRuns();
+    assert(jobRuns.length >= 2 && jobRuns.every((j) => j.status === 'SUCCESS'), 'job_runs registró las ejecuciones del reset');
+
+    // 13) Rate limit en /login (10 req/min): tras varios intentos debe llegar 429
+    let got429 = false;
+    for (let i = 0; i < 12 && !got429; i++) {
+      const res = await request('POST', '/api/erp/auth/login', {
+        email: 'admin@erp.demo', password: 'mal',
+      });
+      if (res.status === 429) got429 = true;
+    }
+    assert(got429, 'rate limit en /login devuelve 429');
+
+    console.log(`\n✅ Verificación ERP completa: ${passed} checks pasaron.`);
+  } finally {
+    await app.close();
+  }
+})().catch((e) => {
+  console.error('ERROR EN VERIFICACIÓN:', e.message);
+  process.exit(1);
+});

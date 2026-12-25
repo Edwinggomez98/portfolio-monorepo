@@ -2,9 +2,62 @@
 
 Monorepo con **Frontend (Angular 19 + TailwindCSS)** y **Backend (NestJS + PostgreSQL)**, ambos estructurados bajo **Arquitectura Hexagonal con Vertical Slicing**.
 
-El frontend incluye una **landing page pública** como portfolio profesional con dark mode, slider de proyectos, sección de experiencia, habilidades y educación.
+El frontend incluye una **landing page pública** como portfolio profesional con dark mode, slider de proyectos, sección de experiencia, habilidades y educación, además de un **ERP de demostración** en `/erp` (inventario, ventas, facturación, auditoría y reset semanal).
 
 > 🌐 **Portfolio:** [edwinggomez.dev](https://github.com/Edwinggomez98) · [LinkedIn](https://www.linkedin.com/in/edwing-gomez-782a72289/) · [GitHub](https://github.com/Edwinggomez98)
+
+---
+
+## ERP de demostración
+
+Módulo funcional en `/erp` pensado para mostrar criterio de negocio y arquitectura, no volumen de features. Especificación viva y checklist en [`ERP.md`](./ERP.md); decisiones técnicas en [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md); endpoints en [`docs/API.md`](./docs/API.md).
+
+**Qué demuestra**
+
+- **Auth y RBAC**: login con email o usuario (`admin` / `seller`), JWT propio del ERP (`ERP_JWT_SECRET`), contraseñas con bcrypt, roles `admin` y `seller`. El vendedor no ve facturas, auditoría ni puede mutar productos/estados.
+- **Inventario atómico**: crear pedido bloquea filas con `SELECT ... FOR UPDATE`, valida stock, descuenta y registra movimiento `OUT` en una sola transacción. Stock insuficiente → `409` con detalle.
+- **Libro mayor inmutable**: ajustes manuales `IN`/`OUT`, stock inicial, ventas y cancelaciones generan `erp_inventory_moves`; nunca se actualizan movimientos.
+- **Máquina de estados**: `PENDING → PAID → SHIPPED`, `PENDING → CANCELLED`, `PAID → REFUNDED`. Transición inválida → `422`.
+- **Facturación**: se emite solo al pasar a `PAID`, con numeración consecutiva de secuencia, snapshots de precio y totales congelados. Vista imprimible y descarga PDF (`jsPDF`) en `/erp/invoices/:id/print`.
+- **Auditoría**: login, productos, ajustes de stock, pedidos, transiciones y emisión de factura con `userId`.
+- **Reset semanal**: cron domingo 03:00 (`backend/scripts/reset-demo.cron`) con backup lógico previo (`pg_dump --format=custom`), `TRUNCATE` + seed (nunca `DROP DATABASE`), lock, guardrails (`NODE_ENV=production` bloquea siempre; exige `ALLOW_RESET=true`) e historial en `erp_job_runs`. Si el backup falla, el reset se aborta.
+
+**Credenciales de demo** (solo visibles en `/erp/login` si `DEMO_MODE=true`; se leen de `backend/.env`):
+
+```env
+DEMO_MODE=true
+DEMO_PASSWORD=j3kl12j53425o
+```
+
+- Admin: `admin` (o `admin@erp.demo`) / contraseña de `DEMO_PASSWORD`
+- Seller: `seller` (o `seller@erp.demo`) / contraseña de `DEMO_PASSWORD`
+
+> Las credenciales mostradas son de una demo pública, no un secreto real. En un despliegue real: `DEMO_MODE=false`, contraseña y `ERP_JWT_SECRET` propios, y `ALLOW_RESET=false`.
+
+**Verificación automatizada (sin Docker/Postgres)**
+
+```bash
+npm run verify:erp
+```
+
+Compila el backend y ejecuta `scripts/verify-erp.js` contra `pg-mem` (Postgres en memoria): 55 checks de auth, RBAC, productos, stock, pedidos atómicos, estados, facturas, auditoría, guardrails del job y rate limit.
+
+**Probar el reset manualmente**
+
+```bash
+# Reset local sin backup (guardrails: ALLOW_RESET=true, NODE_ENV != production)
+npm run erp:reset
+
+# Reset con backup lógico previo (pg_dump --format=custom)
+# En backend/.env: ERP_BACKUP_ENABLED=true y opcionalmente ERP_BACKUP_DIR=./backups
+```
+
+**Limitaciones conocidas (MVP)**
+
+- Access token de `1h` sin refresh token; en producción se recomienda bajar a `15m` + refresh o cookie `httpOnly`.
+- La demo no tiene multi-tenant ni integración con pasarela de pago (roadmap en `ERP.md §14`).
+- El backup lógico es local/archivo (el cron usa `/var/backups/erp`); subirlo a un bucket externo queda como mejora de infraestructura.
+- El video/GIF del README y la demo pública desplegada quedan pendientes de grabación/despliegue.
 
 ---
 
@@ -139,8 +192,8 @@ backend/src/
 | Estado     | Angular Signals (theme), RxJS                            |
 | Backend    | NestJS 10, TypeScript 5.1, TypeORM 0.3                  |
 | Base datos | PostgreSQL 15                                            |
-| Auth       | JWT (Passport.js)                                        |
-| Docs API   | Swagger (@nestjs/swagger)                                |
+| Auth       | JWT (Passport.js) + JWT propio del ERP        |
+| Docs API   | Swagger (`@nestjs/swagger`) en `/api/docs`    |
 | Deploy     | Docker Compose (dev)                                     |
 
 ---
@@ -198,6 +251,8 @@ npm run backend
 | `npm run frontend`    | Solo Angular                                 |
 | `npm run backend`     | Solo NestJS en modo watch                    |
 | `npm run build:all`   | Build de producción de ambos                 |
+| `npm run verify:erp`  | Compila backend y corre 55 checks e2e del ERP con `pg-mem` |
+| `npm run erp:reset`   | Ejecuta reset + seed de la demo (requiere `.env` y guardrails) |
 | `npm run db:up`       | Levanta PostgreSQL con Docker Compose        |
 | `npm run db:down`     | Detiene los contenedores                     |
 | `npm run db:reset`    | Elimina volúmenes y reinicia la DB           |

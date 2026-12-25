@@ -1,0 +1,362 @@
+# ERP.md — Documento de Diseño del Proyecto
+
+> ERP de demostración para portafolio.
+> Documento vivo. Actualiza este archivo cada vez que tomes una decisión de diseño.
+
+---
+
+## 1. Objetivo del proyecto
+
+Construir un ERP funcional de demostración que sirva como pieza central del portafolio. No compite con Odoo ni SAP: su propósito es demostrar criterio técnico y de negocio, no volumen de features.
+
+Qué debe demostrar al reclutador:
+
+- Entiendes lógica de negocio real (inventario, ventas, facturación), no solo CRUDs.
+- Tomas decisiones de arquitectura defendibles (transacciones, roles, auditoría).
+- Piensas en seguridad y en el ciclo de vida de los datos (reset, backups, secretos).
+- Sabes documentar y explicar lo que construiste.
+
+**Regla de oro:** si no puedes explicar en una entrevista por qué tomaste una decisión, no la incluyas.
+
+---
+
+## 2. Alcance del MVP (y lo que queda fuera)
+
+### ✅ Dentro del MVP
+
+| Módulo | Qué incluye |
+|---|---|
+| Autenticación | Login con email/usuario y contraseña. Sesión con JWT o cookie httpOnly. |
+| Roles (RBAC) | Al menos dos roles: `admin` y `vendedor`. El vendedor no ve finanzas ni auditoría. |
+| Productos / Inventario | CRUD con SKU, nombre, precio, stock actual. Registro de movimientos IN/OUT. Ajustes manuales IN/OUT auditados (solo admin). |
+| Ventas | Crear pedido → descuenta stock atómicamente → estados (Pendiente → Pagado → Enviado). |
+| Facturación | Factura imprimible con numeración consecutiva y cálculo de impuestos (HTML print + PDF con `jsPDF`). |
+| Cronjob semanal | Reset de datos de demo a un estado semilla. |
+| Modo demo | Credenciales visibles en el login, solo si `DEMO_MODE=true`. |
+
+### ❌ Fuera del MVP (roadmap futuro)
+
+- Multi-tenant real.
+- Integración con pasarelas de pago.
+- Reportes avanzados / BI.
+- App móvil.
+- Notificaciones por email.
+
+**Consejo:** cada feature fuera del MVP anótala aquí como "roadmap". Un reclutador valora más un MVP sólido y bien documentado que un proyecto a medio terminar con 20 módulos.
+
+---
+
+## 3. Stack recomendado
+
+Elige uno y justifícalo en el README. Sugerencia (adaptada al stack actual del monorepo: NestJS + TypeORM + PostgreSQL + Angular):
+
+- **Backend:** Node.js + TypeScript (NestJS o Express) o Python + FastAPI/Django.
+- **Base de datos:** PostgreSQL (transacciones ACID reales, `SELECT ... FOR UPDATE`).
+- **ORM:** Prisma (Node) o SQLAlchemy/Alembic (Python). Migraciones versionadas obligatorias.
+- **Frontend:** React + Vite (o Next.js) + Tailwind.
+- **Autenticación:** JWT corto + refresh token, o sesión con cookie httpOnly + SameSite.
+- **Cronjob:** cron del sistema, o scheduler de la plataforma (Vercel Cron, Railway Cron, GitHub Actions scheduled, systemd timer).
+- **Despliegue:** Railway / Fly.io / Render / Vercel + Supabase/Neon. Elige uno gratuito o de bajo costo.
+
+> ⚠️ **Cuidado con:** usar SQLite en producción para una demo que simula concurrencia. Para portafolio, PostgreSQL comunica "sé lo que es una transacción".
+
+---
+
+## 4. Modelo de datos (borrador inicial)
+
+```text
+users            (id, email, password_hash, role, created_at)
+products         (id, sku UNIQUE, name, price_cents, stock, created_at, updated_at)
+inventory_moves  (id, product_id, type IN|OUT, qty, reason, ref_order_id, created_at)
+orders           (id, customer_name, status, total_cents, created_at)
+order_items      (id, order_id, product_id, qty, unit_price_cents, line_total_cents)
+invoices         (id, order_id UNIQUE, number SERIAL, issued_at, tax_cents, total_cents)
+audit_log        (id, user_id, action, entity, entity_id, payload_json, created_at)
+```
+
+### Decisiones de diseño clave
+
+- `price_cents` como entero. Nunca `float` para dinero. Se evitan errores de redondeo.
+- `order_items.unit_price_cents` se copia del producto al crear el ítem. Si mañana cambias el precio del producto, la factura histórica no debe cambiar.
+- `invoices.number` con secuencia (`SERIAL`). Numeración consecutiva es un requisito legal en muchos países; demuéstralo.
+- `inventory_moves` es un libro mayor inmutable. Nunca hagas `UPDATE` sobre movimientos; solo `INSERT`. El stock actual se puede derivar o mantener en `products.stock` con reconciliación.
+- `audit_log` registra quién hizo qué. Barato de implementar, muy visible en entrevistas.
+- Doble autenticación: `ApiKeyGuard` global para la API pública del portfolio; `/api/erp/*` está exento de `X-API-Key` y usa `ErpAuthGuard` con JWT propio firmado con `ERP_JWT_SECRET` + `@Roles('admin')`. El token del ERP no abre rutas de la API pública ni viceversa.
+- La creación de producto y los ajustes manuales de stock registran movimientos con `created_by` igual al usuario autenticado (nunca 0), y el stock inicial se crea en la misma transacción que el producto.
+- La emisión de factura al pasar `PENDING → PAID` ocurre en la misma transacción y con la fila del pedido bloqueada (`FOR UPDATE`): nunca queda un pedido `PAID` sin factura ni una factura sin transición.
+- La anulación `PENDING → CANCELLED` repone el stock y deja movimientos `IN` trazables en la misma transacción.
+
+---
+
+## 5. Lógica de negocio que NO debes descuidar
+
+Estos son los puntos donde la mayoría de los portafolios fallan y donde tú puedes destacar.
+
+### 5.1 Venta y descuento de stock (transacción atómica)
+
+Al crear un pedido:
+
+1. Abrir transacción.
+2. Para cada ítem: `SELECT stock FROM products WHERE id = ? FOR UPDATE`.
+3. Verificar `stock >= qty`. Si no, rollback y responder error `409 Conflict`.
+4. `UPDATE products SET stock = stock - ? WHERE id = ?`.
+5. `INSERT INTO inventory_moves (type='OUT', ...)`.
+6. `INSERT INTO orders, order_items`.
+7. Commit.
+
+**Por qué importa:** sin `FOR UPDATE`, dos ventas simultáneas pueden vender el mismo stock. Un reclutador senior preguntará esto.
+
+### 5.2 Estados del pedido
+
+Define una máquina de estados explícita y rechaza transiciones inválidas:
+
+```text
+PENDING → PAID → SHIPPED
+PENDING → CANCELLED
+PAID    → REFUNDED
+```
+
+Si llega una transición no permitida, responde `422` con detalle. No dejes que el frontend controle el estado.
+
+### 5.3 Facturación
+
+- Se emite solo cuando el pedido pasa a `PAID`.
+- `invoices.order_id` es `UNIQUE` (una factura por pedido).
+- El número de factura es consecutivo y no reutilizable.
+- El total se congela al emitir: si mañana cambias el precio del producto, la factura no se altera.
+- El frontend expone la factura imprimible en `/erp/invoices/:id/print` (vista print-friendly + descarga PDF con `jsPDF`). La autorización de la factura la valida siempre el backend (`@Roles('admin')`).
+
+### 5.4 Eliminación de productos
+
+Nunca hagas `DELETE` físico de un producto con ventas asociadas. Usa soft delete (`deleted_at`) o marca `archived`. Si el reclutador ve que borras productos referenciados por facturas, pierdes puntos.
+
+---
+
+## 6. Seguridad — dónde tener cuidado
+
+| Riesgo | Cómo evitarlo |
+|---|---|
+| Credenciales hardcodeadas | Usa `.env` + `DEMO_MODE`. Ver §7. |
+| Contraseñas en texto plano | bcrypt/argon2 siempre, incluso para la demo. |
+| SQL injection | Usa el ORM o consultas parametrizadas. Cero concatenación. |
+| JWT sin expiración | Access token corto (15 min) + refresh. |
+| CORS abierto | Lista blanca explícita del dominio del frontend. |
+| Endpoints sin autorización | Middleware de auth y middleware de rol por ruta. Verifica en el servidor, no en el cliente. |
+| Datos de otros usuarios | Aunque sea demo, filtra por `user_id`/`tenant` si aplica. |
+| DROP DATABASE accidental | El cronjob nunca hace `DROP`. Ver §8. |
+| Secretos en el repo | `.gitignore` para `.env`. Revisa antes de cada push. |
+| Logs con datos sensibles | No loguees contraseñas, tokens ni PII completa. |
+
+### Middleware mínimo obligatorio
+
+- `requireAuth` — valida sesión/JWT.
+- `requireRole('admin')` — protege rutas de finanzas, auditoría y configuración.
+- `validate(schema)` — valida body/query con Zod o Pydantic.
+- `rateLimit` — al menos en `/login` (ej. 5 intentos/min por IP).
+
+---
+
+## 7. Credenciales de demo — estrategia correcta
+
+**Regla:** las credenciales de demo no se hardcodean. Se leen de variables de entorno.
+
+### Variables de entorno
+
+```env
+DEMO_MODE=true
+DEMO_USER=admin
+DEMO_PASSWORD=j3kl12j53425o
+```
+
+### Comportamiento esperado
+
+- Si `DEMO_MODE=true`, el login muestra en texto pequeño: `Demo: admin / j3kl12j53425o`.
+- Si `DEMO_MODE=false`, el bloque de credenciales no se renderiza y el backend no acepta esas credenciales como atajo.
+- El usuario admin de demo se siembra en el script de seed con contraseña hasheada.
+
+### Lo que NO debes hacer
+
+- ❌ `const DEMO_PASS = "j3kl12j53425o"` en el código.
+- ❌ Mostrar credenciales en un endpoint público tipo `/api/demo-creds`.
+- ❌ Dejar `DEMO_MODE=true` en un despliegue que pretendas presentar como "producción".
+
+**Nota para tu caso:** `j3kl12j53425o` está bien porque no es una contraseña real, pero documéntalo en el README como credencial de demo, no como secreto.
+
+---
+
+## 8. Cronjob de limpieza semanal
+
+**Estrategia recomendada:** reset a estado semilla, no `DROP`.
+
+```text
+Domingo 03:00 → ejecutar script reset-demo
+  1. (Opcional) Backup lógico: pg_dump a almacenamiento temporal.
+  2. TRUNCATE de tablas transaccionales: orders, order_items, invoices, inventory_moves, audit_log.
+  3. Re-ejecutar seed: productos, clientes, usuario admin, algunas ventas de ejemplo.
+  4. Registrar la ejecución en una tabla job_runs (id, job_name, started_at, finished_at, status, error).
+```
+
+### Por qué no `DROP DATABASE`
+
+- Rompe migraciones y secuencias si no se recrean con cuidado.
+- Si el reclutador está probando la app en ese momento, la experiencia se rompe.
+- `TRUNCATE` + seed es idempotente, reversible y más fácil de explicar en entrevista.
+
+### Implementación
+
+- **Cron del sistema:** `0 3 * * 0 /usr/bin/node dist/jobs/reset-demo.job.js >> /var/log/erp-reset.log 2>&1` (archivo listo en `backend/scripts/reset-demo.cron`; compilar con `npm run build:backend` antes).
+- **GitHub Actions scheduled:** `on: schedule: - cron: '0 3 * * 0'` ejecutando `npm run verify:erp` / el job contra la DB de demo.
+- **Scheduler de la plataforma:** Railway Cron / Vercel Cron / Fly Machines.
+- **Implementación actual:** `ErpResetService` ejecuta `TRUNCATE` tabla por tabla con `RESTART IDENTITY CASCADE` (reutilizable en PostgreSQL y pg-mem), reinicia `erp_invoice_number_seq`, toma `pg_try_advisory_xact_lock` (conflicto → `409`) y registra cada ejecución en `erp_job_runs`. El entrypoint `src/jobs/reset-demo.job.ts` y `scripts/reset-demo.ts` reutilizan el mismo servicio y aplican los guardrails antes de inicializar Nest/DB. El seed descuenta el stock del pedido de ejemplo y registra su movimiento `OUT` para que el libro mayor sea coherente. La UI de auditoría (admin) muestra `erp_job_runs` y permite lanzar el reset manual.
+- **Backup lógico:** `src/jobs/backup-demo.ts` ejecuta `pg_dump --format=custom` antes del reset cuando `ERP_BACKUP_ENABLED=true` (directorio `ERP_BACKUP_DIR`, por defecto `backend/backups/`). Si el backup falla, el reset se aborta. El cron de `backend/scripts/reset-demo.cron` ya lo activa y apunta a `/var/backups/erp`. Restauración: `pg_restore --clean --if-exists --dbname <url> <archivo>.dump`.
+- **Verificación:** `npm run verify:erp` corre 55 checks contra pg-mem, incluidos idempotencia del reset (dos seguidas), guardrails del servicio y del job compilado (`NODE_ENV=production` y `ALLOW_RESET!=true`).
+
+### Guardrails obligatorios
+
+- El script debe negarse a ejecutarse si `NODE_ENV=production` o si `ALLOW_RESET!=true`. Así evitas desastres.
+- Debe ser idempotente: ejecutarlo dos veces seguidas deja el mismo estado.
+- Debe loguear inicio, fin y errores en `job_runs`.
+- Debe tener un timeout y un lock (ej. `pg_advisory_lock`) para evitar ejecuciones solapadas.
+
+---
+
+## 9. Estructura de carpetas sugerida
+
+```text
+erp-demo/
+├─ backend/
+│  ├─ src/
+│  │  ├─ modules/
+│  │  │  ├─ auth/
+│  │  │  ├─ products/
+│  │  │  ├─ inventory/
+│  │  │  ├─ orders/
+│  │  │  ├─ invoices/
+│  │  │  └─ audit/
+│  │  ├─ middlewares/
+│  │  ├─ db/            (migrations, seed)
+│  │  └─ jobs/          (reset-demo.ts)
+│  ├─ scripts/
+│  └─ .env.example
+├─ frontend/
+│  ├─ src/
+│  │  ├─ pages/
+│  │  ├─ components/
+│  │  └─ lib/api.ts
+│  └─ .env.example
+├─ docs/
+│  ├─ ERP.md            ← este archivo
+│  ├─ ARCHITECTURE.md
+│  └─ API.md
+├─ README.md
+└─ docker-compose.yml   (opcional, para levantar Postgres local)
+```
+
+---
+
+## 10. README del repo — qué debe incluir
+
+Un README de portafolio bien hecho vale más que 500 líneas de código extra.
+
+1. Una frase de qué es y para quién.
+2. Link a la demo en vivo y a las credenciales de demo (visibles en el login).
+3. Screenshot o GIF de 15 segundos mostrando el flujo: login → crear producto → vender → factura.
+4. Stack y por qué lo elegiste (una línea por decisión).
+5. Arquitectura en un diagrama ASCII o Mermaid.
+6. Cómo correrlo localmente (paso a paso, con `docker compose up` idealmente).
+7. Decisiones de diseño clave (enlaza a `docs/ARCHITECTURE.md`): transacciones, RBAC, reset semanal, credenciales de demo.
+8. Roadmap (lo que quedó fuera del MVP).
+9. Limitaciones conocidas — ser honesto suma puntos.
+
+---
+
+## 11. Checklist antes de publicar el portafolio
+
+### Funcionalidad
+
+- [x] Login funciona con `admin`/email y con el rol `vendedor` (`seller`).
+- [x] Crear producto, editarlo, archivarlo (no borrarlo físicamente).
+- [x] Ajustes manuales de stock `IN`/`OUT` auditados y movimientos de inventario consultables.
+- [x] Crear venta descuenta stock y registra movimiento OUT.
+- [x] Venta con stock insuficiente devuelve error claro (`409` con detalle).
+- [x] Factura se emite solo al pasar a `PAID`, con número consecutivo.
+- [x] Factura imprimible + descarga PDF (`/erp/invoices/:id/print`).
+- [x] `vendedor` no puede acceder a rutas de finanzas/auditoría (probar con curl).
+
+### Seguridad
+
+- [x] Contraseñas hasheadas en DB.
+- [x] `.env` fuera del repo, `.env.example` dentro.
+- [x] `DEMO_MODE=false` oculta las credenciales del login.
+- [x] Rate limit en `/login`.
+- [x] CORS restringido al dominio del frontend.
+
+### Operación
+
+- [x] Cronjob configurado (`backend/scripts/reset-demo.cron`) y ejecutado manualmente vía servicio/verify.
+- [x] `job_runs` registra la ejecución.
+- [x] El script de reset se niega a correr en producción (servicio y job compilado verificados).
+- [x] Backup lógico configurado (`pg_dump --format=custom` antes del reset con `ERP_BACKUP_ENABLED=true` en el cron; si falla, el reset se aborta).
+
+### Documentación
+
+- [ ] README con demo, GIF, stack, arquitectura y decisiones. — README actualizado con demo/stack/arquitectura/decisiones/limitaciones; falta GIF/video y URL de demo en vivo (requieren grabación y despliegue público).
+- [x] `ERP.md` actualizado (este archivo).
+- [x] `docs/ARCHITECTURE.md` con el diagrama y las decisiones.
+- [x] `docs/API.md` con los endpoints (OpenAPI/Swagger ideal).
+
+### Presentación
+
+- [ ] Demo en vivo accesible sin registro.
+- [x] Credenciales visibles en el login (cuando `DEMO_MODE=true`).
+- [ ] Video corto (60–90 s) en el README por si la demo se cae.
+- [ ] Repo con descripción y topics en GitHub.
+
+---
+
+## 12. Preguntas que un reclutador te hará (prepáralas)
+
+Estas son las preguntas que este diseño te permite responder con seguridad. Escribe tus respuestas en `docs/ARCHITECTURE.md`:
+
+1. ¿Cómo evitas sobreventa en pedidos concurrentes?
+2. ¿Por qué `price_cents` como entero y no `float`?
+3. ¿Qué pasa con una factura si cambias el precio de un producto?
+4. ¿Cómo proteges las rutas de admin? ¿Lo verificas en frontend o backend?
+5. ¿Por qué el cronjob hace `TRUNCATE` + seed y no `DROP DATABASE`?
+6. ¿Cómo garantizas que el reset no corra en producción?
+7. ¿Dónde guardas las credenciales de demo y por qué no en el código?
+8. ¿Qué pasa si dos usuarios intentan comprar el último ítem a la vez?
+9. ¿Cómo auditas quién creó una factura?
+10. ¿Qué incluirías en la siguiente iteración y por qué?
+
+---
+
+## 13. Errores comunes a evitar
+
+- ❌ Hardcodear credenciales o secretos.
+- ❌ Usar `float` para dinero.
+- ❌ `DELETE` físico de productos referenciados.
+- ❌ Controlar roles solo en el frontend.
+- ❌ `DROP DATABASE` en el cronjob.
+- ❌ Concatenar SQL.
+- ❌ Un README vacío o con solo "npm install && npm start".
+- ❌ Incluir 15 módulos a medio terminar.
+- ❌ No documentar las decisiones de diseño.
+
+---
+
+## 14. Roadmap (post-MVP)
+
+- [ ] Multi-tenant con aislamiento por `tenant_id`.
+- [ ] Reportes: ventas por mes, productos top, stock bajo mínimo.
+- [x] Exportación de factura a PDF (`jsPDF` en `/erp/invoices/:id/print`).
+- [ ] Webhooks / integración con pasarela de pago (Stripe test mode).
+- [ ] Tests de integración con testcontainers o base de datos efímera.
+- [ ] CI/CD con GitHub Actions (lint + test + deploy).
+
+---
+
+Última actualización: 2026-12-24
+Autor: Edwing Gomez
+Licencia: MIT
+Estado de verificación: `npm run verify:erp` → 55 checks OK; build backend y frontend OK; backup lógico integrado en el job de reset; pendientes solo de despliegue/GIF/video según checklist §11.

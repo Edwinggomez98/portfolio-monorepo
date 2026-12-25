@@ -20,12 +20,18 @@ export class ApiKeyGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
+    const request = context.switchToHttp().getRequest<Request>();
+
+    // El módulo ERP tiene su propia autenticación JWT (ErpAuthGuard) y no
+    // depende de la API key de la landing. Evita exigir X-API-Key en /api/erp.
+    const path = request.path || request.originalUrl || '';
+    if (/^\/api\/erp(?:\/|$)/.test(path)) return true;
+
     const expected = process.env.API_KEY;
     if (!expected) {
       throw new UnauthorizedException('API key not configured');
     }
 
-    const request = context.switchToHttp().getRequest<Request>();
     const provided = request.headers['x-api-key'];
 
     if (typeof provided !== 'string' || !this.safeEqual(provided, expected)) {

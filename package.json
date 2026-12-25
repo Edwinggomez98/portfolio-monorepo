@@ -15,6 +15,8 @@
     "build:frontend": "npm run build --prefix ./frontend",
     "build:backend": "npm run build --prefix ./backend",
     "build:all": "npm run build:frontend && npm run build:backend",
+    "verify:erp": "npm run build:backend && node scripts/verify-erp.js",
+    "erp:reset": "npm run erp:reset --prefix ./backend",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
     "db:logs": "docker compose logs -f postgres",

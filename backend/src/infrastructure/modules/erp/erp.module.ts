@@ -1,0 +1,83 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { JwtModule } from '@nestjs/jwt';
+import { ErpUserEntity } from '../../adapters/output/persistence/entities/erp-user.entity';
+import { ErpProductEntity } from '../../adapters/output/persistence/entities/erp-product.entity';
+import { ErpInventoryMoveEntity } from '../../adapters/output/persistence/entities/erp-inventory-move.entity';
+import { ErpOrderEntity } from '../../adapters/output/persistence/entities/erp-order.entity';
+import { ErpOrderItemEntity } from '../../adapters/output/persistence/entities/erp-order-item.entity';
+import { ErpInvoiceEntity } from '../../adapters/output/persistence/entities/erp-invoice.entity';
+import { ErpAuditLogEntity } from '../../adapters/output/persistence/entities/erp-audit-log.entity';
+import { ErpJobRunEntity } from '../../adapters/output/persistence/entities/erp-job-run.entity';
+
+import { TypeOrmUserRepository } from '../../adapters/output/persistence/repositories/erp-user.repository';
+import { TypeOrmProductRepository } from '../../adapters/output/persistence/repositories/erp-product.repository';
+import { TypeOrmInventoryMoveRepository } from '../../adapters/output/persistence/repositories/erp-inventory-move.repository';
+import { TypeOrmOrderRepository } from '../../adapters/output/persistence/repositories/erp-order.repository';
+import { TypeOrmAuditLogRepository } from '../../adapters/output/persistence/repositories/erp-audit-log.repository';
+import { BcryptPasswordHasher } from '../../adapters/output/security/bcrypt-hasher.adapter';
+import { JwtAccessTokenService } from '../../adapters/output/security/jwt-token.adapter';
+
+import { USER_REPOSITORY } from '../../../application/ports/output/user-repository.port';
+import { PRODUCT_REPOSITORY } from '../../../application/ports/output/product-repository.port';
+import { INVENTORY_MOVE_REPOSITORY } from '../../../application/ports/output/inventory-repository.port';
+import { ORDER_REPOSITORY } from '../../../application/ports/output/order-repository.port';
+import { AUDIT_LOG } from '../../../application/ports/output/audit-log.port';
+import { PASSWORD_HASHER } from '../../../application/ports/output/password-hasher.port';
+import { TOKEN_SERVICE } from '../../../application/ports/output/token-service.port';
+
+import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case';
+import { ProductsUseCase } from '../../../application/use-cases/catalog/products.use-case';
+import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
+
+import { ErpAuthGuard } from '../../guards/erp-auth.guard';
+import { ErpAuthController } from './erp-auth.controller';
+import { ErpProductsController } from './erp-products.controller';
+import { ErpOrdersController } from './erp-orders.controller';
+import { ErpInvoicesController } from './erp-invoices.controller';
+import { ErpAuditController } from './erp-audit.controller';
+import { ErpResetService } from './erp-reset.service';
+import { ErpResetController } from './erp-reset.controller';
+
+const ENTITIES = [
+  ErpUserEntity,
+  ErpProductEntity,
+  ErpInventoryMoveEntity,
+  ErpOrderEntity,
+  ErpOrderItemEntity,
+  ErpInvoiceEntity,
+  ErpAuditLogEntity,
+  ErpJobRunEntity,
+];
+
+@Module({
+  imports: [TypeOrmModule.forFeature(ENTITIES), JwtModule.register({})],
+  controllers: [
+    ErpAuthController,
+    ErpProductsController,
+    ErpOrdersController,
+    ErpInvoicesController,
+    ErpAuditController,
+    ErpResetController,
+  ],
+  providers: [
+    { provide: USER_REPOSITORY, useClass: TypeOrmUserRepository },
+    { provide: PRODUCT_REPOSITORY, useClass: TypeOrmProductRepository },
+    { provide: INVENTORY_MOVE_REPOSITORY, useClass: TypeOrmInventoryMoveRepository },
+    { provide: ORDER_REPOSITORY, useClass: TypeOrmOrderRepository },
+    { provide: AUDIT_LOG, useClass: TypeOrmAuditLogRepository },
+    { provide: PASSWORD_HASHER, useClass: BcryptPasswordHasher },
+    { provide: TOKEN_SERVICE, useClass: JwtAccessTokenService },
+    LoginUseCase,
+    ProductsUseCase,
+    OrdersUseCase,
+    ErpAuthGuard,
+    ErpResetService,
+  ],
+  exports: [
+    USER_REPOSITORY,
+    PASSWORD_HASHER,
+    ErpResetService,
+  ],
+})
+export class ErpModule { }
