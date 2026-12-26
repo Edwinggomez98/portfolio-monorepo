@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient, HttpHeaders } from '@angular/common/http';
-import { Observable, tap } from 'rxjs';
+import { Observable, tap, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ErpRole } from '../../domain/models/erp.model';
 
@@ -55,6 +55,16 @@ export class ErpAuthService {
 
   demoCredentials(): Observable<DemoCredentialsResponse> {
     return this.http.get<DemoCredentialsResponse>(`${this.apiUrl}/demo-credentials`);
+  }
+
+  /**
+   * Ping ligero para detectar cuándo el backend terminó de arrancar (cold start).
+   * Timeout corto: si el servidor está dormido, falla rápido y el loader reintenta.
+   */
+  wake(timeoutMs = 4000): Observable<{ ok: boolean }> {
+    return this.http
+      .get<{ ok: boolean }>(`${this.apiUrl}/wake`)
+      .pipe(timeout(timeoutMs));
   }
 
   logout(): void {

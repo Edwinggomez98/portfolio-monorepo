@@ -1,11 +1,28 @@
-import { Component, inject, signal } from '@angular/core';
+import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
+import { Subscription, timer } from 'rxjs';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
 import { ThemeService } from '../../../../shared/services/theme.service';
 import { environment } from '../../../../environments/environment';
+
+/**
+ * Mensajes graciosos que rotan mientras el backend arranca en frío.
+ * Se muestran en el login hasta que `/erp/auth/wake` responde.
+ */
+const WARMUP_MESSAGES = [
+  'Despertando al backend… parece que le gusta dormir hasta tarde.',
+  'Calentando el motor de la demo: café para el servidor, por favor.',
+  'El servidor se está colocando la corbata. Un momentito…',
+  'Cargando datos, facturas y algún que otro bug muy pequeño.',
+  'Negociando con la base de datos: dice que está en huelga de sueño.',
+  'Afinando el ERP. Suena a máquina de escribir, es normal.',
+  'Ya casi está… el backend ha encontrado el botón de encendido.',
+  'Despertando al becario. Perdón, al servidor. Ya vamos…',
+  'Traduciendo ceros y unos a algo legible. Casi listo.',
+];
 
 @Component({
   selector: 'app-erp-login',
@@ -31,6 +48,18 @@ import { environment } from '../../../../environments/environment';
           </p>
         </div>
 
+        <!-- Loader mientras el backend arranca en frío -->
+        @if (warmingUp()) {
+          <div class="card p-6 text-center" role="status" aria-live="polite">
+            <div class="mx-auto mb-5 h-10 w-10 animate-spin rounded-full border-4 border-gray-200 dark:border-gray-700 border-t-primary dark:border-t-accent"></div>
+            <p class="text-sm font-medium text-gray-700 dark:text-gray-300 min-h-[3rem]">
+              {{ warmupMessage() }}
+            </p>
+            <p class="mt-2 text-xs text-gray-400 dark:text-gray-500">
+              El servidor gratuito se duerme de vez en cuando. Esto suele tardar menos de una vuelta al café.
+            </p>
+          </div>
+        } @else {
         <div class="card p-6">
           <form (ngSubmit)="submit()" #f="ngForm" class="space-y-4">
             <div>
@@ -114,6 +143,7 @@ import { environment } from '../../../../environments/environment';
             </div>
           }
         </div>
+        }
 
         <p class="mt-6 text-center text-xs text-gray-400 dark:text-gray-600">
           <a routerLink="/" class="hover:underline">← Back to portfolio</a>
@@ -125,6 +155,7 @@ import { environment } from '../../../../environments/environment';
 export class ErpLoginComponent {
   private auth = inject(ErpAuthService);
   private router = inject(Router);
+  private destroyRef = inject(DestroyRef);
   // Instancia el ThemeService también en el login (aplica el tema guardado en carga directa).
   theme = inject(ThemeService);
 
@@ -142,7 +173,60 @@ export class ErpLoginComponent {
     seller?: { username?: string; email: string; password: string };
   } | null>(null);
 
+  /** Loader de arranque en frío mientras el backend despierta. */
+  readonly warmingUp = signal(true);
+  readonly warmupMessage = signal(WARMUP_MESSAGES[0]);
+  private msgTimer?: Subscription;
+  private wakeUpSubs: Subscription[] = [];
+  private warmupDone = false;
+
   constructor() {
+    this.startWarmupLoader();
+    this.destroyRef.onDestroy(() => {
+      this.msgTimer?.unsubscribe();
+      this.wakeUpSubs.forEach((s) => s.unsubscribe());
+      this.wakeUpSubs = [];
+    });
+  }
+
+  /**
+   * Muestra el loader con mensajes rotativos hasta que `/erp/auth/wake`
+   * responde. Reintenta cada pocos segundos porque el backend gratuito
+   * (Render) puede tardar hasta ~50 s en despertar. Si no responde en
+   * ~90 s, oculta el loader para no dejar al usuario bloqueado.
+   */
+  private startWarmupLoader(): void {
+    this.msgTimer = timer(1800, 1800).subscribe(() => {
+      const pool = WARMUP_MESSAGES.filter((m) => m !== this.warmupMessage());
+      this.warmupMessage.set(pool[Math.floor(Math.random() * pool.length)]);
+    });
+
+    const failSafe = timer(90_000).subscribe(() => this.stopWarmup());
+    const retries = timer(4000, 4000).subscribe(() => this.pingWake());
+    this.wakeUpSubs.push(failSafe, retries);
+    this.pingWake();
+  }
+
+  /** Un intento de despertar el backend con timeout corto. */
+  private pingWake(): void {
+    if (this.warmupDone) return;
+    this.auth.wake(4000).subscribe({
+      next: () => this.stopWarmup(),
+      error: () => undefined,
+    });
+  }
+
+  private stopWarmup(): void {
+    if (this.warmupDone) return;
+    this.warmupDone = true;
+    this.wakeUpSubs.forEach((s) => s.unsubscribe());
+    this.wakeUpSubs = [];
+    this.msgTimer?.unsubscribe();
+    this.warmingUp.set(false);
+    this.loadDemoCredentials();
+  }
+
+  private loadDemoCredentials(): void {
     this.auth.demoCredentials().subscribe({
       next: (res) => {
         this.demoMode.set(!!res.demoMode);

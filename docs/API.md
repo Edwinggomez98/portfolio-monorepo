@@ -44,6 +44,21 @@ Formato típico de error de dominio:
 
 ## Auth
 
+### `GET /api/erp/auth/wake` — Público
+
+Ping ligero para detectar cuándo el backend terminó de arrancar (cold start en
+hosting gratuito). No toca la base de datos: solo confirma que el servidor
+escucha. El login lo consulta con timeout corto mientras muestra un loader con
+mensajes rotativos.
+
+```bash
+curl http://localhost:3000/api/erp/auth/wake
+```
+
+```json
+{ "ok": true }
+```
+
 ### `GET /api/erp/auth/demo-credentials` — Público
 
 Devuelve credenciales solo si `DEMO_MODE=true` y `DEMO_PASSWORD` está configurado.

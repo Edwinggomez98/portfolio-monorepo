@@ -36,6 +36,20 @@ export class ErpAuthController {
   }
 
   /**
+   * Endpoint ligero de "despertar" para el loader del login.
+   * No toca la base de datos (no hay query), solo confirma que el backend ya
+   * está escuchando. El frontend lo usa con timeout corto y reintentos para
+   * saber cuándo terminar el arranque en frío (p. ej. Render).
+   */
+  @Get('wake')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Ping ligero para detectar cuándo despierta el backend' })
+  wake() {
+    return { ok: true };
+  }
+
+  /**
    * Credenciales de demo. Solo se exponen si DEMO_MODE=true (ERP.md §7).
    * Nunca se hardcodean: se leen de variables de entorno.
    */
