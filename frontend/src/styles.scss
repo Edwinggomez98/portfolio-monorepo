@@ -77,5 +77,10 @@
   select.input-field {
     @apply cursor-pointer;
   }
+
+  /* Placeholder de carga para vistas que esperan al backend (p. ej. cold start). */
+  .skeleton {
+    @apply animate-pulse rounded-md bg-gray-200 dark:bg-darkbg-surface;
+  }
 }
 

@@ -1,7 +1,6 @@
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { forkJoin, of } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { forkJoin } from 'rxjs';
 import { AuditRow, ErpAdminService } from '../../../infrastructure/services/erp-admin.service';
 import { ErpJobRun } from '../../../domain/models/erp.model';
 
@@ -23,6 +22,13 @@ import { ErpJobRun } from '../../../domain/models/erp.model';
         </button>
       </div>
 
+      @if (error()) {
+        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
+          <span>{{ error() }}</span>
+          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
+        </div>
+      }
+
       @if (message()) {
         <div class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-darkbg-card px-4 py-3 text-sm text-gray-700 dark:text-gray-300">
           {{ message() }}
@@ -40,21 +46,31 @@ import { ErpJobRun } from '../../../domain/models/erp.model';
               <th class="px-4 py-3">Payload</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-800" [attr.aria-busy]="loading()">
             @if (loading()) {
-              <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">Loading…</td></tr>
+              @for (r of [1, 2, 3, 4, 5]; track r) {
+                <tr class="border-b border-gray-100 dark:border-gray-800 last:border-0">
+           <td class="px-4 py-3"><div class="skeleton h-3.5 w-28"></div></td>
+           <td class="px-4 py-3"><div class="skeleton h-3.5 w-10"></div></td>
+           <td class="px-4 py-3"><div class="skeleton h-3.5 w-24"></div></td>
+           <td class="px-4 py-3"><div class="skeleton h-3.5 w-20"></div></td>
+           <td class="px-4 py-3"><div class="skeleton h-3.5 w-3/4"></div></td>
+                </tr>
+              }
             }
-            @for (row of rows(); track $index) {
-              <tr class="text-gray-700 dark:text-gray-200">
-                <td class="px-4 py-3 whitespace-nowrap text-xs">{{ row.createdAt }}</td>
-                <td class="px-4 py-3 font-mono text-xs">#{{ row.userId }}</td>
-                <td class="px-4 py-3 font-semibold text-xs">{{ row.action }}</td>
-                <td class="px-4 py-3 text-xs">{{ row.entity }} {{ row.entityId ? '#' + row.entityId : '' }}</td>
-                <td class="px-4 py-3 text-xs font-mono text-gray-500 dark:text-gray-400 truncate max-w-xs">{{ row.payloadJson | json }}</td>
-              </tr>
-            }
-            @if (!loading() && rows().length === 0) {
-              <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No audit entries yet.</td></tr>
+            @if (!loading()) {
+              @for (row of rows(); track $index) {
+                <tr class="text-gray-700 dark:text-gray-200">
+           <td class="px-4 py-3 whitespace-nowrap text-xs">{{ row.createdAt }}</td>
+           <td class="px-4 py-3 font-mono text-xs">#{{ row.userId }}</td>
+           <td class="px-4 py-3 font-semibold text-xs">{{ row.action }}</td>
+           <td class="px-4 py-3 text-xs">{{ row.entity }} {{ row.entityId ? '#' + row.entityId : '' }}</td>
+           <td class="px-4 py-3 text-xs font-mono text-gray-500 dark:text-gray-400 truncate max-w-xs">{{ row.payloadJson | json }}</td>
+                </tr>
+       }
+              @if (!error() && rows().length === 0) {
+                <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No audit entries yet.</td></tr>
+       }
             }
           </tbody>
         </table>
@@ -77,30 +93,40 @@ import { ErpJobRun } from '../../../domain/models/erp.model';
               <th class="px-4 py-3">Error</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-800" [attr.aria-busy]="loading()">
             @if (loading()) {
-              <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">Loading…</td></tr>
+              @for (r of [1, 2, 3, 4]; track r) {
+                <tr class="border-b border-gray-100 dark:border-gray-800 last:border-0">
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-24"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-28"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-28"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-5 w-16"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-3/4"></div></td>
+                </tr>
+              }
             }
-            @for (run of jobRuns(); track run.id) {
-              <tr class="text-gray-700 dark:text-gray-200">
-                <td class="px-4 py-3 font-mono text-xs">{{ run.jobName }}</td>
-                <td class="px-4 py-3 text-xs whitespace-nowrap">{{ run.startedAt }}</td>
-                <td class="px-4 py-3 text-xs whitespace-nowrap">{{ run.finishedAt ?? '—' }}</td>
-                <td class="px-4 py-3 text-xs">
-                  <span
-                    class="font-semibold px-2 py-0.5 rounded-full"
-                    [ngClass]="{
-                      'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400': run.status === 'SUCCESS',
-                      'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': run.status === 'FAILED',
-                      'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400': run.status === 'RUNNING'
-                    }"
-                  >{{ run.status }}</span>
-                </td>
-                <td class="px-4 py-3 text-xs text-red-600 dark:text-red-400 max-w-xs truncate">{{ run.error ?? '—' }}</td>
-              </tr>
-            }
-            @if (!loading() && jobRuns().length === 0) {
-              <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No reset executions recorded yet.</td></tr>
+            @if (!loading()) {
+              @for (run of jobRuns(); track run.id) {
+                <tr class="text-gray-700 dark:text-gray-200">
+                  <td class="px-4 py-3 font-mono text-xs">{{ run.jobName }}</td>
+                  <td class="px-4 py-3 text-xs whitespace-nowrap">{{ run.startedAt }}</td>
+                  <td class="px-4 py-3 text-xs whitespace-nowrap">{{ run.finishedAt ?? '—' }}</td>
+                  <td class="px-4 py-3 text-xs">
+                    <span
+                      class="font-semibold px-2 py-0.5 rounded-full"
+                      [ngClass]="{
+          'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400': run.status === 'SUCCESS',
+          'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': run.status === 'FAILED',
+          'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400': run.status === 'RUNNING'
+                      }"
+                    >{{ run.status }}</span>
+                  </td>
+                  <td class="px-4 py-3 text-xs text-red-600 dark:text-red-400 max-w-xs truncate">{{ run.error ?? '—' }}</td>
+                </tr>
+              }
+              @if (!error() && jobRuns().length === 0) {
+                <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No reset executions recorded yet.</td></tr>
+              }
             }
           </tbody>
         </table>
@@ -112,6 +138,7 @@ export class ErpAuditComponent implements OnInit {
   private admin = inject(ErpAdminService);
 
   readonly loading = signal(true);
+  readonly error = signal<string | null>(null);
   readonly rows = signal<AuditRow[]>([]);
   readonly jobRuns = signal<ErpJobRun[]>([]);
   readonly message = signal<string | null>(null);
@@ -123,13 +150,20 @@ export class ErpAuditComponent implements OnInit {
 
   load(): void {
     this.loading.set(true);
+    this.error.set(null);
     forkJoin({
-      rows: this.admin.audit().pipe(catchError(() => of([]))),
-      runs: this.admin.resetJobRuns().pipe(catchError(() => of([]))),
-    }).subscribe(({ rows, runs }) => {
-      this.rows.set(rows);
-      this.jobRuns.set(runs);
-      this.loading.set(false);
+      rows: this.admin.audit(),
+      runs: this.admin.resetJobRuns(),
+    }).subscribe({
+      next: ({ rows, runs }) => {
+        this.rows.set(rows);
+        this.jobRuns.set(runs);
+        this.loading.set(false);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.error.set('Unable to load audit log.');
+      },
     });
   }
 

@@ -174,7 +174,7 @@ DEMO_PASSWORD=j3kl12j53425o
 - Si `DEMO_MODE=false`, el bloque de credenciales no se renderiza y el backend no acepta esas credenciales como atajo.
 - En **development** (`environment.production === false`) y con `DEMO_MODE=true`, los campos email/password se **autocompletan** con el admin de demo al cargar el login. En **producción** no se autocompletan: solo se muestra el bloque con las credenciales y botones de copiar/pegar.
 - El usuario admin de demo se siembra en el script de seed con contraseña hasheada.
-- **Cold start (Render gratuito):** al abrir `/erp/login`, el frontend consulta `GET /api/erp/auth/wake` (público, sin tocar DB) con timeout de 4 s y reintentos cada 4 s. Mientras el backend no responda, el login muestra un loader con 9 mensajes graciosos rotativos. Si en ~90 s no despierta, oculta el loader y muestra el formulario igualmente. Al despertar, carga las credenciales de demo.
+- **Cold start (Render gratuito):** al abrir `/erp/login`, el frontend consulta `GET /api/erp/auth/wake` (público, sin tocar DB) con timeout de 4 s y reintentos cada 4 s. Mientras el backend no responda, el login muestra un loader con 9 mensajes graciosos rotativos (uno cada 7 s). Si en ~90 s no despierta, oculta el loader y muestra el formulario igualmente. Al despertar, carga las credenciales de demo. En el resto de vistas del ERP (dashboard, productos, pedidos, facturas, auditoría y factura imprimible) se muestran skeletons mientras el backend no responde, y un aviso con botón de reintento si la petición falla.
 
 ### Lo que NO debes hacer
 

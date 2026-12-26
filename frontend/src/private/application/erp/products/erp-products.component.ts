@@ -26,8 +26,9 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
       </div>
 
       @if (error()) {
-        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400">
-          {{ error() }}
+        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
+          <span>{{ error() }}</span>
+          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
         </div>
       }
 
@@ -50,41 +51,52 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
               <th class="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-800" [attr.aria-busy]="loading()">
             @if (loading()) {
-              <tr><td colspan="6" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">Loading…</td></tr>
+              @for (r of [1, 2, 3, 4, 5, 6]; track r) {
+                <tr class="border-b border-gray-100 dark:border-gray-800 last:border-0">
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-16"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-3/4"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-16 ml-auto"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-10 ml-auto"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-8 ml-auto"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-24 ml-auto"></div></td>
+                </tr>
+              }
             }
-            @for (p of products(); track p.id) {
-              <tr class="text-gray-700 dark:text-gray-200">
-                <td class="px-4 py-3 font-mono text-xs">{{ p.sku }}</td>
-                <td class="px-4 py-3">{{ p.name }}</td>
-                <td class="px-4 py-3 text-right font-mono">{{ p.priceCents | cents }}</td>
-                <td class="px-4 py-3 text-right">
-                  <span
-                    class="inline-flex items-center gap-1.5 font-mono"
-                    [class.text-red-600]="p.stock <= p.minStock"
-                    [class.dark:text-red-400]="p.stock <= p.minStock"
-                    [class.font-bold]="p.stock <= p.minStock"
-                  >
-                    {{ p.stock }}
-                    @if (p.stock <= p.minStock) {
-                      <span class="font-sans text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400">Low</span>
+            @if (!loading()) {
+              @for (p of products(); track p.id) {
+                <tr class="text-gray-700 dark:text-gray-200">
+                  <td class="px-4 py-3 font-mono text-xs">{{ p.sku }}</td>
+                  <td class="px-4 py-3">{{ p.name }}</td>
+                  <td class="px-4 py-3 text-right font-mono">{{ p.priceCents | cents }}</td>
+                  <td class="px-4 py-3 text-right">
+                    <span
+        class="inline-flex items-center gap-1.5 font-mono"
+                      [class.text-red-600]="p.stock <= p.minStock"
+                      [class.dark:text-red-400]="p.stock <= p.minStock"
+                      [class.font-bold]="p.stock <= p.minStock"
+                    >
+                      {{ p.stock }}
+                      @if (p.stock <= p.minStock) {
+                 <span class="font-sans text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400">Low</span>
+                      }
+                    </span>
+                  </td>
+                  <td class="px-4 py-3 text-right text-gray-500 dark:text-gray-400">{{ p.minStock }}</td>
+                  <td class="px-4 py-3 text-right whitespace-nowrap">
+                    <button type="button" (click)="openMoves(p)" class="text-xs text-primary dark:text-accent hover:underline mr-3">Moves</button>
+                    @if (auth.isAdmin) {
+        <button type="button" (click)="openAdjust(p)" class="text-xs text-primary dark:text-accent hover:underline mr-3">Stock</button>
+                      <button type="button" (click)="openEdit(p)" class="text-xs text-primary dark:text-accent hover:underline mr-3">Edit</button>
+                      <button type="button" (click)="archive(p)" class="text-xs text-red-600 dark:text-red-400 hover:underline">Archive</button>
                     }
-                  </span>
-                </td>
-                <td class="px-4 py-3 text-right text-gray-500 dark:text-gray-400">{{ p.minStock }}</td>
-                <td class="px-4 py-3 text-right whitespace-nowrap">
-                  <button type="button" (click)="openMoves(p)" class="text-xs text-primary dark:text-accent hover:underline mr-3">Moves</button>
-                  @if (auth.isAdmin) {
-                    <button type="button" (click)="openAdjust(p)" class="text-xs text-primary dark:text-accent hover:underline mr-3">Stock</button>
-                    <button type="button" (click)="openEdit(p)" class="text-xs text-primary dark:text-accent hover:underline mr-3">Edit</button>
-                    <button type="button" (click)="archive(p)" class="text-xs text-red-600 dark:text-red-400 hover:underline">Archive</button>
-                  }
-                </td>
-              </tr>
-            }
-            @if (!loading() && products().length === 0) {
-              <tr><td colspan="6" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No products yet.</td></tr>
+                  </td>
+                </tr>
+              }
+              @if (!error() && products().length === 0) {
+                <tr><td colspan="6" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No products yet.</td></tr>
+              }
             }
           </tbody>
         </table>
@@ -218,7 +230,21 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
             <h2 class="text-lg font-bold text-gray-900 dark:text-white">Inventory moves</h2>
             <button type="button" (click)="movesOpen.set(false)" class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">✕</button>
           </div>
-          @if (moves().length === 0) {
+          @if (movesLoading()) {
+            <div class="space-y-3 py-2" role="status" aria-busy="true" aria-label="Loading inventory moves">
+              @for (i of [1, 2, 3, 4]; track i) {
+                <div class="flex items-start justify-between gap-3">
+           <div class="space-y-1.5">
+             <div class="skeleton h-3.5 w-40"></div>
+             <div class="skeleton h-2.5 w-28"></div>
+                  </div>
+           <div class="skeleton h-4 w-14"></div>
+                </div>
+              }
+            </div>
+          } @else if (movesError()) {
+            <p class="text-sm text-red-600 dark:text-red-400">{{ movesError() }}</p>
+          } @else if (moves().length === 0) {
             <p class="text-sm text-gray-500 dark:text-gray-400">No moves recorded.</p>
           } @else {
             <ul class="divide-y divide-gray-100 dark:divide-gray-800 max-h-80 overflow-y-auto">
@@ -262,6 +288,8 @@ export class ErpProductsComponent implements OnInit {
   readonly formOpen = signal(false);
   readonly editing = signal<ErpProduct | null>(null);
   readonly movesOpen = signal(false);
+  readonly movesLoading = signal(false);
+  readonly movesError = signal<string | null>(null);
   readonly moves = signal<InventoryMove[]>([]);
 
   readonly adjusting = signal<ErpProduct | null>(null);
@@ -277,6 +305,7 @@ export class ErpProductsComponent implements OnInit {
 
   load(): void {
     this.loading.set(true);
+    this.error.set(null);
     this.productsSvc.list().subscribe({
       next: (list) => {
         this.products.set(list);
@@ -359,10 +388,18 @@ export class ErpProductsComponent implements OnInit {
 
   openMoves(p: ErpProduct): void {
     this.moves.set([]);
+    this.movesError.set(null);
+    this.movesLoading.set(true);
     this.movesOpen.set(true);
     this.productsSvc.moves(p.id).subscribe({
-      next: (list) => this.moves.set(list),
-      error: () => this.moves.set([]),
+      next: (list) => {
+        this.moves.set(list);
+        this.movesLoading.set(false);
+      },
+      error: () => {
+        this.movesLoading.set(false);
+        this.movesError.set('Unable to load inventory moves.');
+      },
     });
   }
 

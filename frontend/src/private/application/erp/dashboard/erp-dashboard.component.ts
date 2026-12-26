@@ -2,7 +2,6 @@ import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { forkJoin, of } from 'rxjs';
-import { catchError } from 'rxjs/operators';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
 import { ErpProductsService } from '../../../infrastructure/services/erp-products.service';
 import { ErpOrdersService } from '../../../infrastructure/services/erp-orders.service';
@@ -27,7 +26,39 @@ import { ErpInvoice, ErpOrder, ErpProduct } from '../../../domain/models/erp.mod
       </div>
 
       @if (loading()) {
-        <p class="text-sm text-gray-500 dark:text-gray-400">Loading…</p>
+        <div class="space-y-6" role="status" aria-busy="true" aria-label="Loading dashboard">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            @for (i of [1, 2, 3, 4]; track i) {
+              <div class="card">
+         <div class="skeleton h-3 w-20"></div>
+         <div class="skeleton h-8 w-12 mt-2"></div>
+              </div>
+            }
+          </div>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            @for (i of [1, 2]; track i) {
+       <section class="card">
+         <div class="flex items-center justify-between mb-4">
+           <div class="skeleton h-4 w-36"></div>
+           <div class="skeleton h-3 w-14"></div>
+         </div>
+                <div class="space-y-3">
+           @for (j of [1, 2, 3, 4]; track j) {
+             <div class="flex items-center justify-between gap-3">
+               <div class="skeleton h-3.5 w-1/2"></div>
+               <div class="skeleton h-4 w-16"></div>
+             </div>
+           }
+         </div>
+              </section>
+            }
+          </div>
+        </div>
+      } @else if (error()) {
+        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
+          <span>{{ error() }}</span>
+          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
+        </div>
       } @else {
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="card">
@@ -107,6 +138,7 @@ export class ErpDashboardComponent implements OnInit {
   private invoicesSvc = inject(ErpInvoicesService);
 
   readonly loading = signal(true);
+  readonly error = signal<string | null>(null);
   readonly products = signal<ErpProduct[]>([]);
   readonly orders = signal<ErpOrder[]>([]);
   readonly invoices = signal<ErpInvoice[]>([]);
@@ -114,19 +146,29 @@ export class ErpDashboardComponent implements OnInit {
   lowStock = () => this.products().filter((p) => p.stock <= p.minStock);
 
   ngOnInit(): void {
-    const invoices$ = this.auth.isAdmin
-      ? this.invoicesSvc.list().pipe(catchError(() => of([])))
-      : of([]);
+    this.load();
+  }
+
+  load(): void {
+    this.loading.set(true);
+    this.error.set(null);
+    const invoices$ = this.auth.isAdmin ? this.invoicesSvc.list() : of([]);
 
     forkJoin({
-      products: this.productsSvc.list().pipe(catchError(() => of([]))),
-      orders: this.ordersSvc.list().pipe(catchError(() => of([]))),
+      products: this.productsSvc.list(),
+      orders: this.ordersSvc.list(),
       invoices: invoices$,
-    }).subscribe(({ products, orders, invoices }) => {
-      this.products.set(products);
-      this.orders.set(orders);
-      this.invoices.set(invoices);
-      this.loading.set(false);
+    }).subscribe({
+      next: ({ products, orders, invoices }) => {
+        this.products.set(products);
+        this.orders.set(orders);
+        this.invoices.set(invoices);
+        this.loading.set(false);
+      },
+      error: () => {
+        this.loading.set(false);
+        this.error.set('Unable to load dashboard data.');
+      },
     });
   }
 }

@@ -30,8 +30,9 @@ interface DraftLine {
       </div>
 
       @if (error()) {
-        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400">
-          {{ error() }}
+        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
+          <span>{{ error() }}</span>
+          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
         </div>
       }
 
@@ -46,36 +47,46 @@ interface DraftLine {
               <th class="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-800" [attr.aria-busy]="loading()">
             @if (loading()) {
-              <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">Loading…</td></tr>
+              @for (r of [1, 2, 3, 4, 5, 6]; track r) {
+                <tr class="border-b border-gray-100 dark:border-gray-800 last:border-0">
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-10"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-3/4"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-5 w-20"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-16 ml-auto"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-24 ml-auto"></div></td>
+                </tr>
+              }
             }
-            @for (o of orders(); track o.id) {
-              <tr class="text-gray-700 dark:text-gray-200">
-                <td class="px-4 py-3 font-mono text-xs">#{{ o.id }}</td>
-                <td class="px-4 py-3">{{ o.customerName }}</td>
-                <td class="px-4 py-3">
-                  <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full"
-                        [ngClass]="statusClass(o.status)">{{ o.status }}</span>
-                </td>
-                <td class="px-4 py-3 text-right font-mono">{{ o.totalCents | cents }}</td>
-                <td class="px-4 py-3 text-right whitespace-nowrap">
-                  @if (auth.isAdmin) {
-                    @if (o.status === 'PENDING') {
-                      <button type="button" (click)="transition(o, 'PAID')" class="text-xs font-semibold text-green-600 dark:text-green-400 hover:underline mr-3">Mark PAID</button>
-                      <button type="button" (click)="transition(o, 'CANCELLED')" class="text-xs text-red-600 dark:text-red-400 hover:underline mr-3">Cancel</button>
+            @if (!loading()) {
+              @for (o of orders(); track o.id) {
+                <tr class="text-gray-700 dark:text-gray-200">
+                  <td class="px-4 py-3 font-mono text-xs">#{{ o.id }}</td>
+                  <td class="px-4 py-3">{{ o.customerName }}</td>
+                  <td class="px-4 py-3">
+                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+            [ngClass]="statusClass(o.status)">{{ o.status }}</span>
+                  </td>
+                  <td class="px-4 py-3 text-right font-mono">{{ o.totalCents | cents }}</td>
+                  <td class="px-4 py-3 text-right whitespace-nowrap">
+                    @if (auth.isAdmin) {
+                      @if (o.status === 'PENDING') {
+                 <button type="button" (click)="transition(o, 'PAID')" class="text-xs font-semibold text-green-600 dark:text-green-400 hover:underline mr-3">Mark PAID</button>
+          <button type="button" (click)="transition(o, 'CANCELLED')" class="text-xs text-red-600 dark:text-red-400 hover:underline mr-3">Cancel</button>
+                      }
+        @if (o.status === 'PAID') {
+                 <button type="button" (click)="transition(o, 'SHIPPED')" class="text-xs font-semibold text-primary dark:text-accent hover:underline mr-3">Mark SHIPPED</button>
+          <button type="button" (click)="transition(o, 'REFUNDED')" class="text-xs text-red-600 dark:text-red-400 hover:underline mr-3">Refund</button>
+                      }
                     }
-                    @if (o.status === 'PAID') {
-                      <button type="button" (click)="transition(o, 'SHIPPED')" class="text-xs font-semibold text-primary dark:text-accent hover:underline mr-3">Mark SHIPPED</button>
-                      <button type="button" (click)="transition(o, 'REFUNDED')" class="text-xs text-red-600 dark:text-red-400 hover:underline mr-3">Refund</button>
-                    }
-                  }
-                  <button type="button" (click)="openDetail(o)" class="text-xs text-gray-500 dark:text-gray-400 hover:underline">Detail</button>
-                </td>
-              </tr>
-            }
-            @if (!loading() && orders().length === 0) {
-              <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No orders yet.</td></tr>
+                    <button type="button" (click)="openDetail(o)" class="text-xs text-gray-500 dark:text-gray-400 hover:underline">Detail</button>
+                  </td>
+                </tr>
+       }
+              @if (!error() && orders().length === 0) {
+                <tr><td colspan="5" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No orders yet.</td></tr>
+       }
             }
           </tbody>
         </table>
@@ -96,35 +107,46 @@ interface DraftLine {
             <div class="space-y-2">
               <div class="flex items-center justify-between">
                 <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Lines</label>
-                <button type="button" (click)="addLine()" class="text-xs text-primary dark:text-accent hover:underline">+ Add line</button>
+                @if (!productsLoading()) {
+                  <button type="button" (click)="addLine()" class="text-xs text-primary dark:text-accent hover:underline">+ Add line</button>
+                }
               </div>
-              @for (line of lines(); track $index) {
-                <div class="flex gap-2 items-center">
-                  <select
-                    [ngModel]="line.productId"
-                    (ngModelChange)="updateLine($index, 'productId', $event)"
-                    name="product-{{ $index }}"
-                    class="input-field flex-1"
-                  >
-                    <option [ngValue]="null">Select product…</option>
-                    @for (p of products(); track p.id) {
-                      <option [ngValue]="p.id">{{ p.sku }} — {{ p.name }} ({{ p.priceCents | cents }}, stock {{ p.stock }})</option>
-                    }
-                  </select>
-                  <input
-                    type="number"
-                    min="1"
-                    [ngModel]="line.qty"
-                    (ngModelChange)="updateLine($index, 'qty', $event)"
-                    name="qty-{{ $index }}"
-                    class="input-field w-24"
-                  />
-                  <button type="button" (click)="removeLine($index)" class="text-red-500 hover:text-red-700 text-sm px-1">✕</button>
+              @if (productsLoading()) {
+                <div class="space-y-2" role="status" aria-busy="true" aria-label="Loading products">
+                  <div class="skeleton h-10 w-full"></div>
+                  <div class="skeleton h-10 w-full"></div>
                 </div>
+              } @else if (productsError()) {
+                <p class="text-sm text-red-600 dark:text-red-400">Unable to load products.</p>
+       } @else {
+                @for (line of lines(); track $index) {
+                  <div class="flex gap-2 items-center">
+                    <select
+               [ngModel]="line.productId"
+               (ngModelChange)="updateLine($index, 'productId', $event)"
+               name="product-{{ $index }}"
+                      class="input-field flex-1"
+                    >
+               <option [ngValue]="null">Select product…</option>
+               @for (p of products(); track p.id) {
+          <option [ngValue]="p.id">{{ p.sku }} — {{ p.name }} ({{ p.priceCents | cents }}, stock {{ p.stock }})</option>
+               }
+                    </select>
+                    <input
+               type="number"
+               min="1"
+                      [ngModel]="line.qty"
+               (ngModelChange)="updateLine($index, 'qty', $event)"
+               name="qty-{{ $index }}"
+               class="input-field w-24"
+                    />
+                    <button type="button" (click)="removeLine($index)" class="text-red-500 hover:text-red-700 text-sm px-1">✕</button>
+                  </div>
+                }
+                <p class="text-right text-sm text-gray-600 dark:text-gray-300">
+                  Estimated total: <span class="font-semibold">{{ estimateTotal() | cents }}</span>
+                </p>
               }
-              <p class="text-right text-sm text-gray-600 dark:text-gray-300">
-                Estimated total: <span class="font-semibold">{{ estimateTotal() | cents }}</span>
-              </p>
             </div>
 
             <div class="flex justify-end gap-2 pt-2">
@@ -145,14 +167,27 @@ interface DraftLine {
             <button type="button" (click)="detail.set(null)" class="text-gray-500 hover:text-gray-700">✕</button>
           </div>
           <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">{{ detail()!.customerName }}</p>
-          <ul class="divide-y divide-gray-100 dark:divide-gray-800 mb-3">
-            @for (it of detail()!.items ?? []; track it.id) {
-              <li class="py-2 flex items-center justify-between text-sm">
-                <span class="text-gray-700 dark:text-gray-200">{{ it.productName ?? it.productSku ?? 'Product #' + it.productId }} × {{ it.qty }}</span>
-                <span class="font-mono">{{ it.lineTotalCents | cents }}</span>
-              </li>
-            }
-          </ul>
+          @if (detailLoading()) {
+            <div class="space-y-3 mb-3" role="status" aria-busy="true" aria-label="Loading order details">
+              @for (i of [1, 2, 3]; track i) {
+                <div class="flex items-center justify-between gap-3">
+           <div class="skeleton h-3.5 w-1/2"></div>
+           <div class="skeleton h-3.5 w-16"></div>
+                </div>
+              }
+            </div>
+          } @else if (detailError()) {
+            <p class="text-sm text-red-600 dark:text-red-400 mb-3">{{ detailError() }}</p>
+          } @else {
+            <ul class="divide-y divide-gray-100 dark:divide-gray-800 mb-3">
+              @for (it of detail()!.items ?? []; track it.id) {
+                <li class="py-2 flex items-center justify-between text-sm">
+           <span class="text-gray-700 dark:text-gray-200">{{ it.productName ?? it.productSku ?? 'Product #' + it.productId }} × {{ it.qty }}</span>
+           <span class="font-mono">{{ it.lineTotalCents | cents }}</span>
+                </li>
+              }
+            </ul>
+          }
           <div class="flex justify-end">
             <button type="button" (click)="detail.set(null)" class="btn-outline">Close</button>
           </div>
@@ -169,24 +204,38 @@ export class ErpOrdersComponent implements OnInit {
   readonly loading = signal(true);
   readonly orders = signal<ErpOrder[]>([]);
   readonly products = signal<ErpProduct[]>([]);
+  readonly productsLoading = signal(true);
+  readonly productsError = signal(false);
   readonly error = signal<string | null>(null);
 
   readonly createOpen = signal(false);
   readonly detail = signal<ErpOrder | null>(null);
+  readonly detailLoading = signal(false);
+  readonly detailError = signal<string | null>(null);
 
   customerName = '';
   readonly lines = signal<DraftLine[]>([{ productId: null, qty: 1 }]);
 
   ngOnInit(): void {
     this.load();
+    this.productsLoading.set(true);
+    this.productsError.set(false);
     this.productsSvc.list().subscribe({
-      next: (list) => this.products.set(list),
-      error: () => this.products.set([]),
+      next: (list) => {
+        this.products.set(list);
+        this.productsLoading.set(false);
+      },
+      error: () => {
+        this.products.set([]);
+        this.productsLoading.set(false);
+        this.productsError.set(true);
+      },
     });
   }
 
   load(): void {
     this.loading.set(true);
+    this.error.set(null);
     this.ordersSvc.list().subscribe({
       next: (list) => {
         this.orders.set(list);
@@ -242,7 +291,10 @@ export class ErpOrdersComponent implements OnInit {
       next: () => {
         this.createOpen.set(false);
         this.load();
-        this.productsSvc.list().subscribe({ next: (list) => this.products.set(list) });
+        this.productsSvc.list().subscribe({
+          next: (list) => this.products.set(list),
+          error: () => undefined,
+        });
       },
       error: (err: HttpErrorResponse) => {
         if (err.status === 409) {
@@ -267,9 +319,18 @@ export class ErpOrdersComponent implements OnInit {
   }
 
   openDetail(o: ErpOrder): void {
+    this.detail.set(o);
+    this.detailLoading.set(true);
+    this.detailError.set(null);
     this.ordersSvc.get(o.id).subscribe({
-      next: (full) => this.detail.set(full),
-      error: () => this.detail.set(o),
+      next: (full) => {
+        this.detail.set(full);
+        this.detailLoading.set(false);
+      },
+      error: () => {
+        this.detailLoading.set(false);
+        this.detailError.set('Unable to load order details.');
+      },
     });
   }
 

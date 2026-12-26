@@ -44,7 +44,66 @@ import { ErpInvoice, ErpOrder } from '../../../domain/models/erp.model';
           </div>
         </div>
 
-        @if (invoice(); as inv) {
+        @if (loading()) {
+          <div class="bg-white rounded-2xl shadow-xl p-8 sm:p-12 print:shadow-none print:rounded-none print:p-0" role="status" aria-busy="true" aria-label="Loading invoice">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-gray-100 pb-6">
+              <div class="space-y-2">
+                <div class="skeleton h-6 w-32"></div>
+                <div class="skeleton h-3 w-48"></div>
+              </div>
+              <div class="space-y-2 sm:flex sm:flex-col sm:items-end">
+                <div class="skeleton h-3 w-16"></div>
+                <div class="skeleton h-8 w-24"></div>
+         <div class="skeleton h-3 w-28"></div>
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
+              <div class="space-y-2">
+         <div class="skeleton h-3 w-20"></div>
+                <div class="skeleton h-4 w-40"></div>
+                <div class="skeleton h-3 w-24"></div>
+              </div>
+              <div class="space-y-2 sm:flex sm:flex-col sm:items-end">
+                <div class="skeleton h-3 w-16"></div>
+                <div class="skeleton h-5 w-20"></div>
+                <div class="skeleton h-3 w-24"></div>
+              </div>
+            </div>
+            <div class="mt-8 space-y-4">
+              @for (i of [1, 2, 3, 4, 5]; track i) {
+                <div class="flex items-center gap-4">
+           <div class="skeleton h-3.5 flex-1"></div>
+           <div class="skeleton h-3.5 w-16"></div>
+           <div class="skeleton h-3.5 w-10"></div>
+                  <div class="skeleton h-3.5 w-20"></div>
+           <div class="skeleton h-3.5 w-20"></div>
+                </div>
+       }
+            </div>
+            <div class="mt-6 flex justify-end">
+              <div class="w-full sm:w-72 space-y-3">
+                <div class="flex justify-between">
+                  <div class="skeleton h-3 w-20"></div>
+           <div class="skeleton h-3 w-16"></div>
+                </div>
+                <div class="flex justify-between">
+                  <div class="skeleton h-3 w-16"></div>
+           <div class="skeleton h-3 w-16"></div>
+                </div>
+                <div class="flex justify-between">
+                  <div class="skeleton h-4 w-16"></div>
+           <div class="skeleton h-4 w-20"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        } @else if (error()) {
+          <div class="bg-white rounded-2xl shadow p-8">
+            <p class="text-sm text-red-600 mb-4">{{ error() }}</p>
+            <button type="button" (click)="back()" class="btn-outline text-xs px-3 py-2">← Back</button>
+          </div>
+        } @else {
+          @if (invoice(); as inv) {
           <article class="bg-white text-gray-900 rounded-2xl shadow-xl p-8 sm:p-12 print:shadow-none print:rounded-none print:p-0">
             <!-- Encabezado -->
             <header class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-gray-900 pb-6">
@@ -127,13 +186,7 @@ import { ErpInvoice, ErpOrder } from '../../../domain/models/erp.model';
               <span class="font-mono">ERP.Demo · invoice #{{ inv.number }}</span>
             </footer>
           </article>
-        } @else if (error()) {
-          <div class="bg-white rounded-2xl shadow p-8">
-            <p class="text-sm text-red-600 mb-4">{{ error() }}</p>
-            <button type="button" (click)="back()" class="btn-outline text-xs px-3 py-2">← Back</button>
-          </div>
-        } @else {
-          <div class="bg-white rounded-2xl shadow p-8 text-center text-sm text-gray-500">Loading invoice…</div>
+          }
         }
       </div>
     </div>

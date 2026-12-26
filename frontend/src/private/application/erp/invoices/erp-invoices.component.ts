@@ -19,8 +19,9 @@ import { ErpInvoice } from '../../../domain/models/erp.model';
       </div>
 
       @if (error()) {
-        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400">
-          {{ error() }}
+        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
+          <span>{{ error() }}</span>
+          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
         </div>
       }
 
@@ -67,34 +68,46 @@ import { ErpInvoice } from '../../../domain/models/erp.model';
               <th class="px-4 py-3 text-right">Actions</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-800" [attr.aria-busy]="loading()">
             @if (loading()) {
-              <tr><td colspan="7" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">Loading…</td></tr>
+              @for (r of [1, 2, 3, 4, 5, 6]; track r) {
+                <tr class="border-b border-gray-100 dark:border-gray-800 last:border-0">
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-14"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-10"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-28"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-16 ml-auto"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-14 ml-auto"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-16 ml-auto"></div></td>
+                  <td class="px-4 py-3"><div class="skeleton h-3.5 w-20 ml-auto"></div></td>
+                </tr>
+              }
             }
-            @for (inv of invoices(); track inv.id) {
-              <tr
-                (click)="selected.set(inv)"
-                class="cursor-pointer hover:bg-gray-50 dark:hover:bg-darkbg-surface text-gray-700 dark:text-gray-200"
-                [class.bg-gray-50]="selected()?.id === inv.id"
-                [class.dark:bg-darkbg-surface]="selected()?.id === inv.id"
-              >
-                <td class="px-4 py-3 font-mono font-semibold">#{{ inv.number }}</td>
-                <td class="px-4 py-3 font-mono text-xs">#{{ inv.orderId }}</td>
-                <td class="px-4 py-3">{{ inv.issuedAt }}</td>
-                <td class="px-4 py-3 text-right font-mono">{{ inv.subtotalCents | cents }}</td>
-                <td class="px-4 py-3 text-right font-mono">{{ inv.taxCents | cents }}</td>
-                <td class="px-4 py-3 text-right font-mono font-semibold">{{ inv.totalCents | cents }}</td>
-                <td class="px-4 py-3 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    (click)="$event.stopPropagation(); printInvoice(inv)"
-                    class="text-xs text-primary dark:text-accent hover:underline"
-                  >Print / PDF</button>
-                </td>
-              </tr>
-            }
-            @if (!loading() && invoices().length === 0) {
-              <tr><td colspan="7" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No invoices issued yet.</td></tr>
+            @if (!loading()) {
+              @for (inv of invoices(); track inv.id) {
+                <tr
+                  (click)="selected.set(inv)"
+                  class="cursor-pointer hover:bg-gray-50 dark:hover:bg-darkbg-surface text-gray-700 dark:text-gray-200"
+                  [class.bg-gray-50]="selected()?.id === inv.id"
+                  [class.dark:bg-darkbg-surface]="selected()?.id === inv.id"
+                >
+                  <td class="px-4 py-3 font-mono font-semibold">#{{ inv.number }}</td>
+                  <td class="px-4 py-3 font-mono text-xs">#{{ inv.orderId }}</td>
+                  <td class="px-4 py-3">{{ inv.issuedAt }}</td>
+                  <td class="px-4 py-3 text-right font-mono">{{ inv.subtotalCents | cents }}</td>
+                  <td class="px-4 py-3 text-right font-mono">{{ inv.taxCents | cents }}</td>
+                  <td class="px-4 py-3 text-right font-mono font-semibold">{{ inv.totalCents | cents }}</td>
+                  <td class="px-4 py-3 text-right whitespace-nowrap">
+                    <button
+               type="button"
+        (click)="$event.stopPropagation(); printInvoice(inv)"
+               class="text-xs text-primary dark:text-accent hover:underline"
+                    >Print / PDF</button>
+                  </td>
+                </tr>
+       }
+              @if (!error() && invoices().length === 0) {
+                <tr><td colspan="7" class="px-4 py-6 text-center text-gray-500 dark:text-gray-400">No invoices issued yet.</td></tr>
+       }
             }
           </tbody>
         </table>
@@ -112,6 +125,12 @@ export class ErpInvoicesComponent implements OnInit {
   readonly selected = signal<ErpInvoice | null>(null);
 
   ngOnInit(): void {
+    this.load();
+  }
+
+  load(): void {
+    this.loading.set(true);
+    this.error.set(null);
     this.svc.list().subscribe({
       next: (list) => {
         this.invoices.set(list);
@@ -119,7 +138,7 @@ export class ErpInvoicesComponent implements OnInit {
       },
       error: () => {
         this.loading.set(false);
-        this.error.set('Unable to load invoices (admin only).');
+        this.error.set('Unable to load invoices.');
       },
     });
   }

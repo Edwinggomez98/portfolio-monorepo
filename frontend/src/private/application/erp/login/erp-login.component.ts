@@ -196,7 +196,7 @@ export class ErpLoginComponent {
    * ~90 s, oculta el loader para no dejar al usuario bloqueado.
    */
   private startWarmupLoader(): void {
-    this.msgTimer = timer(1800, 1800).subscribe(() => {
+    this.msgTimer = timer(7000, 7000).subscribe(() => {
       const pool = WARMUP_MESSAGES.filter((m) => m !== this.warmupMessage());
       this.warmupMessage.set(pool[Math.floor(Math.random() * pool.length)]);
     });
