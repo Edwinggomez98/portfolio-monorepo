@@ -16,8 +16,11 @@ build/
 .env.production.local
 *.env
 frontend/src/environments/environment.ts
-frontend/src/environments/environment.prod.ts
 frontend/.env
+# environment.prod.ts se COMMITEA como placeholder (apiUrl local, apiKey vacía):
+# garantiza que `ng build` no falle si set-env.js no corrió. El pipeline real
+# lo regenera con `npm run build:prod` sin commitear el resultado (ver file).
+!frontend/src/environments/environment.prod.ts
 
 # Logs
 logs/

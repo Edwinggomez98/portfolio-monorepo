@@ -212,7 +212,7 @@ Domingo 03:00 → ejecutar script reset-demo
 - **Scheduler de la plataforma:** Railway Cron / Vercel Cron / Fly Machines.
 - **Implementación actual:** `ErpResetService` ejecuta `TRUNCATE` tabla por tabla con `RESTART IDENTITY CASCADE` (reutilizable en PostgreSQL y pg-mem), reinicia `erp_invoice_number_seq`, toma `pg_try_advisory_xact_lock` (conflicto → `409`) y registra cada ejecución en `erp_job_runs`. El entrypoint `src/jobs/reset-demo.job.ts` y `scripts/reset-demo.ts` reutilizan el mismo servicio y aplican los guardrails antes de inicializar Nest/DB. El seed descuenta el stock del pedido de ejemplo y registra su movimiento `OUT` para que el libro mayor sea coherente. La UI de auditoría (admin) muestra `erp_job_runs` y permite lanzar el reset manual.
 - **Backup lógico:** `src/jobs/backup-demo.ts` ejecuta `pg_dump --format=custom` antes del reset cuando `ERP_BACKUP_ENABLED=true` (directorio `ERP_BACKUP_DIR`, por defecto `backend/backups/`). Si el backup falla, el reset se aborta. El cron de `backend/scripts/reset-demo.cron` ya lo activa y apunta a `/var/backups/erp`. Restauración: `pg_restore --clean --if-exists --dbname <url> <archivo>.dump`.
-- **Verificación:** `npm run verify:erp` corre 55 checks contra pg-mem, incluidos idempotencia del reset (dos seguidas), guardrails del servicio y del job compilado (`NODE_ENV=production` y `ALLOW_RESET!=true`).
+- **Verificación:** `npm run verify:erp` corre 69 checks contra pg-mem, incluidos idempotencia del reset (dos seguidas), idempotencia HTTP (`Idempotency-Key`), guardrails del servicio y del job compilado (`NODE_ENV=production` y `ALLOW_RESET!=true`).
 
 ### Guardrails obligatorios
 
@@ -362,4 +362,4 @@ Estas son las preguntas que este diseño te permite responder con seguridad. Esc
 Última actualización: 2026-12-24
 Autor: Edwing Gomez
 Licencia: MIT
-Estado de verificación: `npm run verify:erp` → 55 checks OK; build backend y frontend OK; backup lógico integrado en el job de reset; pendientes solo de despliegue/GIF/video según checklist §11.
+Estado de verificación: `npm run verify:erp` → 69 checks OK; build backend OK; backup lógico integrado en el job de reset; pendientes solo de despliegue/GIF/video según checklist §11.

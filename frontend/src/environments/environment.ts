@@ -2,5 +2,5 @@
 export const environment = {
   production: false,
   apiUrl: 'http://localhost:3000/api',
-  apiKey: 'dev-api-key-change-me',
+  apiKey: 'dev-api-key-review-session-2026',
 };

@@ -1,5 +1,15 @@
 # ERP Demo - Documentación Técnica
 
+> ⚠️ **DOCUMENTO OBSOLETO (2026-12-26).** Este archivo es el *blueprint* original
+> del ERP antes de implementarse (multi-tenant, warehouses, UUIDs, NgRx, 5 roles
+> — nada de eso existe en el código). **No refleja el sistema actual.**
+> La referencia vigente es:
+> - [`ERP.md`](../ERP.md) — diseño y checklist del ERP implementado.
+> - [`ARCHITECTURE.md`](./ARCHITECTURE.md) — arquitectura real.
+> - [`API.md`](./API.md) — endpoints reales.
+> - [`REVIEW.md`](./REVIEW.md) — revisión de diciembre 2026.
+> Se conserva por trazabilidad del diseño; no usar como referencia técnica.
+
 ## Resumen del Proyecto
 
 Añadir una pestaña `/erp` al portfolio existente con un **ERP de demostración** funcional que muestre capacidades full-stack: Angular 19 + NgRx + Tailwind (frontend) y NestJS + TypeORM + PostgreSQL (backend), siguiendo la **arquitectura hexagonal por vertical slice** ya establecida en el repositorio.

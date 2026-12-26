@@ -27,7 +27,7 @@
               [src]="currentProject().imageUrl"
               [alt]="currentProject().title"
               class="w-full h-full object-cover object-top"
-              loading="lazy"/>
+              [attr.loading]="currentIndex() === 0 ? 'eager' : 'lazy'"/>
           }
           @if (hasGallery(currentProject())) {
             <span class="absolute top-3 left-3 rounded-md bg-gray-950/80 px-2 py-1 text-xs font-medium text-white">
