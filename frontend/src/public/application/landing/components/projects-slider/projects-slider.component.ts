@@ -92,6 +92,24 @@ export class ProjectsSliderComponent {
       tags: ['Vue.js', 'Web3.js', 'Ethers.js', 'MetaMask'],
       imageUrl: 'https://via.placeholder.com/800x450/EC4899/FFFFFF?text=Web3+Platform',
     },
+    {
+      id: 7,
+      title: 'clickTecnologico',
+      description: 'ERP/POS para tienda de tecnología: inventario, ventas, caja, clientes, deudas y órdenes de servicio.',
+      category: 'Full Stack',
+      placeholderColor: 'from-indigo-400 to-indigo-600',
+      tags: ['NestJS', 'Angular 18', 'PostgreSQL'],
+      imageUrl: 'https://via.placeholder.com/800x450/4F46E5/FFFFFF?text=clickTecnologico',
+    },
+    {
+      id: 8,
+      title: 'MVPScvr',
+      description: 'Prototipo móvil de billetera y marketplace, sin backend ni pagos reales.',
+      category: 'Frontend',
+      placeholderColor: 'from-teal-400 to-teal-600',
+      tags: ['React 19', 'TypeScript', 'Zustand', 'Tailwind'],
+      imageUrl: 'https://via.placeholder.com/800x450/14B8A6/FFFFFF?text=MVPScvr',
+    },
   ];
 
   readonly totalProjects = computed(() => this.projects.length);

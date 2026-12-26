@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
+import { ThemeService } from '../../../../shared/services/theme.service';
 import { environment } from '../../../../environments/environment';
 
 @Component({
@@ -11,7 +12,15 @@ import { environment } from '../../../../environments/environment';
   standalone: true,
   imports: [CommonModule, FormsModule, RouterLink],
   template: `
-    <div class="min-h-screen flex items-center justify-center bg-gray-50 dark:bg-darkbg px-4 py-12">
+    <div class="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-darkbg px-4 py-12 transition-colors duration-300">
+      <button
+        type="button"
+        (click)="theme.toggle()"
+        [attr.aria-label]="theme.isDark() ? 'Switch to light mode' : 'Switch to dark mode'"
+        class="absolute top-4 right-4 text-xs px-2 py-1 rounded-lg border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-darkbg-surface transition-colors"
+      >
+        {{ theme.isDark() ? 'Light' : 'Dark' }}
+      </button>
       <div class="w-full max-w-md">
         <div class="text-center mb-8">
           <span class="text-2xl font-black text-primary dark:text-accent">
@@ -116,6 +125,8 @@ import { environment } from '../../../../environments/environment';
 export class ErpLoginComponent {
   private auth = inject(ErpAuthService);
   private router = inject(Router);
+  // Instancia el ThemeService también en el login (aplica el tema guardado en carga directa).
+  theme = inject(ThemeService);
 
   email = '';
   password = '';
