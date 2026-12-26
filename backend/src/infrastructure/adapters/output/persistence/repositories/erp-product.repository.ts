@@ -6,7 +6,10 @@ import { ErpInventoryMoveEntity } from '../entities/erp-inventory-move.entity';
 import {
   AdjustStockInput,
   CreateProductInput,
+  ProductListOptions,
+  ProductPage,
   ProductRepository,
+  ProductSummary,
   UpdateProductInput,
 } from '../../../../../application/ports/output/product-repository.port';
 import { Product } from '../../../../../domain/models/product.model';
@@ -15,6 +18,9 @@ import {
   DomainNotFoundError,
   InsufficientStockError,
 } from '../../../../../domain/exceptions/domain.exceptions';
+
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
 
 @Injectable()
 export class TypeOrmProductRepository implements ProductRepository {
@@ -30,6 +36,55 @@ export class TypeOrmProductRepository implements ProductRepository {
       order: { name: 'ASC' },
     });
     return rows.map((r) => this.toDomain(r));
+  }
+
+  /**
+   * Listado paginado/buscable para catálogos grandes (hasta 5000 items por
+   * tenant): evita serializar todo el catálogo en una sola respuesta.
+   */
+  async findPage(options: ProductListOptions): Promise<ProductPage> {
+    const includeArchived = options.includeArchived ?? false;
+    const limit = Math.min(Math.max(options.limit ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
+    const offset = Math.max(options.offset ?? 0, 0);
+    const search = options.search?.trim();
+
+    const qb = this.repo.createQueryBuilder('product');
+    if (!includeArchived) {
+      qb.where('product.archived_at IS NULL');
+    }
+    if (search) {
+      qb.andWhere('(product.sku ILIKE :search OR product.name ILIKE :search)', {
+        search: `%${search}%`,
+      });
+    }
+    qb.orderBy('product.name', 'ASC').skip(offset).take(limit);
+
+    const [rows, total] = await qb.getManyAndCount();
+    return { items: rows.map((r) => this.toDomain(r)), total };
+  }
+
+  /** KPIs para el dashboard sin traer el catálogo entero (filtra en SQL). */
+  async findSummary(): Promise<ProductSummary> {
+    const [total, lowRows, lowStockCount] = await Promise.all([
+      this.repo.count({ where: { archivedAt: IsNull() } }),
+      this.repo
+        .createQueryBuilder('product')
+        .where('product.archived_at IS NULL')
+        .andWhere('product.stock <= product.min_stock')
+        .orderBy('product.name', 'ASC')
+        .limit(MAX_PAGE_SIZE)
+        .getMany(),
+      this.repo
+        .createQueryBuilder('product')
+        .where('product.archived_at IS NULL')
+        .andWhere('product.stock <= product.min_stock')
+        .getCount(),
+    ]);
+    return {
+      total,
+      lowStockCount,
+      lowStock: lowRows.map((r) => this.toDomain(r)),
+    };
   }
 
   async findById(id: number): Promise<Product | null> {
@@ -105,8 +160,9 @@ export class TypeOrmProductRepository implements ProductRepository {
 
   /**
    * Ajuste manual de stock (IN/OUT) atómico:
-   * bloquea la fila del producto, valida stock si es OUT, actualiza stock e
-   * inserta el movimiento en el libro mayor dentro de la misma transacción.
+   * bloquea la fila del producto con FOR UPDATE DENTRO de la transacción,
+   * valida stock si es OUT, actualiza stock e inserta el movimiento en el
+   * libro mayor dentro de la misma transacción.
    */
   async adjustStock(id: number, input: AdjustStockInput): Promise<Product> {
     return this.dataSource.transaction(async (manager) => {

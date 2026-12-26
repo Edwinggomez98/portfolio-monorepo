@@ -19,7 +19,9 @@ import { ErpModule } from './infrastructure/modules/erp/erp.module';
       {
         name: 'default',
         ttl: 60_000,
-        limit: 60,
+        // Límite global configurable: con 50 hosts concurrentes detrás de una
+        // misma IP/NAT, 60/min era demasiado bajo. Se puede subir por env.
+        limit: Number(process.env.RATE_LIMIT_MAX ?? 60),
       },
     ]),
     TypeOrmModule.forRootAsync({

@@ -63,7 +63,7 @@ import { ErpInvoice, ErpOrder, ErpProduct } from '../../../domain/models/erp.mod
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="card">
             <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Products</p>
-            <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ products().length }}</p>
+            <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ productTotal() }}</p>
           </div>
           <div class="card">
             <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Low stock</p>
@@ -140,6 +140,7 @@ export class ErpDashboardComponent implements OnInit {
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
   readonly products = signal<ErpProduct[]>([]);
+  readonly productTotal = signal(0);
   readonly orders = signal<ErpOrder[]>([]);
   readonly invoices = signal<ErpInvoice[]>([]);
 
@@ -155,12 +156,13 @@ export class ErpDashboardComponent implements OnInit {
     const invoices$ = this.auth.isAdmin ? this.invoicesSvc.list() : of([]);
 
     forkJoin({
-      products: this.productsSvc.list(),
+      summary: this.productsSvc.summary(),
       orders: this.ordersSvc.list(),
       invoices: invoices$,
     }).subscribe({
-      next: ({ products, orders, invoices }) => {
-        this.products.set(products);
+      next: ({ summary, orders, invoices }) => {
+        this.products.set(summary.lowStock);
+        this.productTotal.set(summary.total);
         this.orders.set(orders);
         this.invoices.set(invoices);
         this.loading.set(false);

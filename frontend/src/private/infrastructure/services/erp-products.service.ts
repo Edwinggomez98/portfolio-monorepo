@@ -1,5 +1,5 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ErpProduct, InventoryMove } from '../../domain/models/erp.model';
@@ -27,14 +27,44 @@ export interface AdjustStockPayload {
   reason: string;
 }
 
+export interface ProductListQuery {
+  limit?: number;
+  offset?: number;
+  search?: string;
+}
+
+export interface ProductPage {
+  items: ErpProduct[];
+  total: number;
+}
+
+export interface ProductSummary {
+  total: number;
+  lowStockCount: number;
+  lowStock: ErpProduct[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class ErpProductsService {
   private http = inject(HttpClient);
   private auth = inject(ErpAuthService);
   private apiUrl = `${environment.apiUrl}/erp/products`;
 
-  list(): Observable<ErpProduct[]> {
-    return this.http.get<ErpProduct[]>(this.apiUrl, { headers: this.auth.authHeaders() });
+  list(query: ProductListQuery = {}): Observable<ProductPage> {
+    let params = new HttpParams();
+    if (query.limit != null) params = params.set('limit', query.limit);
+    if (query.offset != null) params = params.set('offset', query.offset);
+    if (query.search) params = params.set('search', query.search);
+    return this.http.get<ProductPage>(this.apiUrl, {
+      headers: this.auth.authHeaders(),
+      params,
+    });
+  }
+
+  summary(): Observable<ProductSummary> {
+    return this.http.get<ProductSummary>(`${this.apiUrl}/summary`, {
+      headers: this.auth.authHeaders(),
+    });
   }
 
   get(id: number): Observable<ErpProduct> {

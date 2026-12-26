@@ -10,7 +10,12 @@ import { ErpOrderItemEntity } from './infrastructure/adapters/output/persistence
 import { ErpInvoiceEntity } from './infrastructure/adapters/output/persistence/entities/erp-invoice.entity';
 import { ErpAuditLogEntity } from './infrastructure/adapters/output/persistence/entities/erp-audit-log.entity';
 import { ErpJobRunEntity } from './infrastructure/adapters/output/persistence/entities/erp-job-run.entity';
+import { ErpAuditOutboxEntity } from './infrastructure/adapters/output/persistence/entities/erp-audit-outbox.entity';
+import { ErpIdempotencyKeyEntity } from './infrastructure/adapters/output/persistence/entities/erp-idempotency-key.entity';
 import { ErpInitialSchema1798761600000 } from './migrations/1798761600000-erp-initial-schema';
+import { ErpAuditEventId1798761600001 } from './migrations/1798761600001-erp-audit-event-id';
+import { ErpAuditOutbox1798761600002 } from './migrations/1798761600002-erp-audit-outbox';
+import { ErpIdempotencyKeys1798761600003 } from './migrations/1798761600003-erp-idempotency-keys';
 
 const ENTITIES = [
   DeviceEntity,
@@ -23,9 +28,16 @@ const ENTITIES = [
   ErpInvoiceEntity,
   ErpAuditLogEntity,
   ErpJobRunEntity,
+  ErpAuditOutboxEntity,
+  ErpIdempotencyKeyEntity,
 ];
 
-const MIGRATIONS = [ErpInitialSchema1798761600000];
+const MIGRATIONS = [
+  ErpInitialSchema1798761600000,
+  ErpAuditEventId1798761600001,
+  ErpAuditOutbox1798761600002,
+  ErpIdempotencyKeys1798761600003,
+];
 
 function isLocalHost(host: string): boolean {
   return host === 'localhost' || host === '127.0.0.1';
@@ -37,6 +49,21 @@ function buildSslOptions(isProd: boolean, host?: string) {
     return { rejectUnauthorized: false } as const;
   }
   return { rejectUnauthorized: true } as const;
+}
+
+/**
+ * Opciones del pool de `pg`: límites y timeouts configurables para evitar que
+ * peticiones lentas o colas acumuladas agoten las conexiones (carga multi-host).
+ */
+function buildPoolOptions(config: ConfigService): Record<string, unknown> {
+  return {
+    max: Number(config.get('DB_POOL_MAX') ?? 20),
+    idleTimeoutMillis: Number(config.get('DB_IDLE_TIMEOUT_MS') ?? 30_000),
+    connectionTimeoutMillis: Number(config.get('DB_CONNECTION_TIMEOUT_MS') ?? 5_000),
+    // Corta consultas colgadas antes de que el proxy (Render ~100 s) las mate.
+    statement_timeout: Number(config.get('DB_STATEMENT_TIMEOUT_MS') ?? 15_000),
+    query_timeout: Number(config.get('DB_QUERY_TIMEOUT_MS') ?? 15_000),
+  };
 }
 
 function ensureSslMode(url: string): string {
@@ -65,6 +92,7 @@ export function buildTypeOrmConfig(config: ConfigService): TypeOrmModuleOptions 
       synchronize,
       logging,
       ssl: buildSslOptions(isProd),
+      extra: buildPoolOptions(config),
     };
   }
 
@@ -87,6 +115,7 @@ export function buildTypeOrmConfig(config: ConfigService): TypeOrmModuleOptions 
     migrationsTableName: 'erp_migrations',
     synchronize,
     logging,
+    extra: buildPoolOptions(config),
     ...(useSsl && { ssl: buildSslOptions(isProd, host) }),
   };
 }

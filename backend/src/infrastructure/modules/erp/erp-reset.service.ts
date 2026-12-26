@@ -127,6 +127,8 @@ export class ErpResetService implements OnApplicationBootstrap {
         //    Se hace tabla por tabla para máxima portabilidad (Postgres/pg-mem).
         //    erp_job_runs se conserva como historial de ejecuciones.
         const tables = [
+          'erp_idempotency_keys',
+          'erp_audit_outbox',
           'erp_invoices',
           'erp_order_items',
           'erp_inventory_moves',

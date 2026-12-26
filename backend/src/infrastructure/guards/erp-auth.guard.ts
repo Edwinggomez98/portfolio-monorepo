@@ -11,6 +11,7 @@ import { Request } from 'express';
 import { TOKEN_SERVICE, TokenService } from '../../application/ports/output/token-service.port';
 import { Role } from '../../domain/models/user.model';
 import { ROLES_KEY } from './roles.decorator';
+import { IS_PUBLIC_KEY } from './public.decorator';
 
 export interface AuthenticatedRequest extends Request {
   erpUser?: { id: number; email: string; role: Role };
@@ -30,6 +31,12 @@ export class ErpAuthGuard implements CanActivate {
   ) { }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
+
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const header = request.headers['authorization'];
     if (typeof header !== 'string' || !header.toLowerCase().startsWith('bearer ')) {

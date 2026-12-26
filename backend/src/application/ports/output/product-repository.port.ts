@@ -27,8 +27,28 @@ export interface AdjustStockInput {
   createdBy: number;
 }
 
+export interface ProductListOptions {
+  includeArchived?: boolean;
+  limit?: number;
+  offset?: number;
+  search?: string;
+}
+
+export interface ProductPage {
+  items: Product[];
+  total: number;
+}
+
+export interface ProductSummary {
+  total: number;
+  lowStockCount: number;
+  lowStock: Product[];
+}
+
 export interface ProductRepository {
   findAll(includeArchived?: boolean): Promise<Product[]>;
+  findPage(options: ProductListOptions): Promise<ProductPage>;
+  findSummary(): Promise<ProductSummary>;
   findById(id: number): Promise<Product | null>;
   findBySku(sku: string): Promise<Product | null>;
   /**

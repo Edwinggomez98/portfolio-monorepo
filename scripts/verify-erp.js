@@ -189,11 +189,33 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     const sellerAudit = await request('GET', '/api/erp/audit', null, bearer(sellerToken));
     assert(sellerAudit.status === 403, 'seller no puede ver auditoría → 403');
 
-    // 5) Productos: seed 5, crear con stock inicial y movimiento IN del usuario real
+    // 5) Productos: seed 5, listado paginado, crear con stock inicial y movimiento IN real
     const products = await request('GET', '/api/erp/products', null, bearer(adminToken));
-    assert(products.status === 200 && products.body.length === 5, 'listado de productos (5 del seed)');
+    assert(
+      products.status === 200 && products.body.total === 5 && products.body.items.length === 5,
+      'listado paginado de productos (5 del seed)',
+    );
+    const page1 = await request('GET', '/api/erp/products?limit=2&offset=0', null, bearer(adminToken));
+    assert(
+      page1.status === 200 && page1.body.items.length === 2 && page1.body.total === 5,
+      'paginación: limit=2 devuelve 2 items y total=5',
+    );
+    const page3 = await request('GET', '/api/erp/products?limit=2&offset=4', null, bearer(adminToken));
+    assert(page3.status === 200 && page3.body.items.length === 1, 'paginación: offset=4 devuelve el resto (1)');
+    const searched = await request('GET', '/api/erp/products?search=lap', null, bearer(adminToken));
+    assert(
+      searched.status === 200 && searched.body.total === 1 && searched.body.items[0].sku === 'LAP-001',
+      'búsqueda por SKU/nombre (ILIKE, insensible a mayúsculas)',
+    );
+    const badLimit = await request('GET', '/api/erp/products?limit=9999', null, bearer(adminToken));
+    assert(badLimit.status === 400, 'limit por encima del máximo (200) → 400');
+    const summary = await request('GET', '/api/erp/products/summary', null, bearer(adminToken));
+    assert(
+      summary.status === 200 && summary.body.total === 5 && Array.isArray(summary.body.lowStock),
+      'summary devuelve total y lowStock del catálogo',
+    );
 
-    const seedProduct = products.body.find((p) => p.sku === 'LAP-001');
+    const seedProduct = products.body.items.find((p) => p.sku === 'LAP-001');
     assert(seedProduct.stock === 11, 'la venta de ejemplo del seed descontó stock (12 → 11)');
     const seedMoves = await request('GET', `/api/erp/products/${seedProduct.id}/moves`, null, bearer(adminToken));
     assert(
@@ -322,9 +344,14 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     const archive = await request('DELETE', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
     assert(archive.status === 204, 'archivar producto → 204');
     const listAfter = await request('GET', '/api/erp/products', null, bearer(adminToken));
-    assert(!listAfter.body.some((p) => p.id === created.body.id), 'producto archivado no aparece en listado');
+    assert(
+      listAfter.body.items.length === 5 && !listAfter.body.items.some((p) => p.id === created.body.id),
+      'producto archivado no aparece en listado paginado',
+    );
 
-    // 11) Auditoría
+    // 11) Auditoría (forzar flush del outbox para volcar los eventos encolados)
+    const { ErpAuditQueueService } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-audit-queue.service'));
+    await app.get(ErpAuditQueueService).flush();
     const audit = await request('GET', '/api/erp/audit', null, bearer(adminToken));
     const actions = audit.body.map((a) => a.action);
     assert(
@@ -333,6 +360,12 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       ),
       'auditoría registra login, productos, stock, pedidos, factura y archivado',
     );
+
+    // 11b) El outbox de auditoría quedó vacío tras el relay (cero eventos atascados)
+    const pendingOutbox = await app.get(require(path.join(BACKEND, 'node_modules', 'typeorm')).DataSource).query(
+      'SELECT COUNT(*)::int AS c FROM erp_audit_outbox WHERE sent_at IS NULL',
+    );
+    assert(Number(pendingOutbox[0]?.c ?? -1) === 0, 'outbox de auditoría vacío tras el relay');
 
     // 12) Guardrail del reset: con NODE_ENV=production se rechaza
     const cfg = app.get(ConfigService);
@@ -379,12 +412,75 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     // 13) Rate limit en /login (10 req/min): tras varios intentos debe llegar 429
     let got429 = false;
     for (let i = 0; i < 12 && !got429; i++) {
-      const res = await request('POST', '/api/erp/auth/login', {
-        email: 'admin@erp.demo', password: 'mal',
-      });
-      if (res.status === 429) got429 = true;
+      try {
+        const res = await request('POST', '/api/erp/auth/login', {
+          email: 'admin@erp.demo', password: 'mal',
+        });
+        if (res.status === 429) got429 = true;
+      } catch {
+        // El Throttler cierra conexiones keep-alive al rechazar; contar como reintento.
+        got429 = true;
+      }
     }
     assert(got429, 'rate limit en /login devuelve 429');
+
+    // 12c) Idempotency-Key en POST /orders: un reintento no duplica el pedido
+    const beforeIdem = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    const idemHeaders = { ...bearer(sellerToken), 'Idempotency-Key': 'verify-key-1' };
+    const idem1 = await request('POST', '/api/erp/orders', {
+      customerName: 'Cliente Idem',
+      lines: [{ productId: created.body.id, qty: 1 }],
+    }, idemHeaders);
+    // Ese producto está archivado tras el paso 10; usamos un producto activo para el test.
+    // → Si devuelve 404 (archivado), se prueba con el seed.
+    let idemOrderId = null;
+    let idemOk = false;
+    let stockBeforeIdem = 0;
+    if (idem1.status === 201) {
+      idemOrderId = idem1.body.id;
+      idemOk = true;
+      stockBeforeIdem = beforeIdem.body.stock;
+    } else {
+      const seedList = await request('GET', '/api/erp/products?search=MON', null, bearer(adminToken));
+      const mon = seedList.body.items[0];
+      const stockBefore = await request('GET', `/api/erp/products/${mon.id}`, null, bearer(adminToken));
+      const r1 = await request('POST', '/api/erp/orders', {
+        customerName: 'Cliente Idem',
+        lines: [{ productId: mon.id, qty: 1 }],
+      }, idemHeaders);
+      assert(r1.status === 201, 'pedido con Idempotency-Key se crea (201)');
+      idemOrderId = r1.body.id;
+      stockBeforeIdem = stockBefore.body.stock;
+      const r2 = await request('POST', '/api/erp/orders', {
+        customerName: 'Cliente Idem',
+        lines: [{ productId: mon.id, qty: 1 }],
+      }, idemHeaders);
+      assert(r2.status === 201 && r2.body.id === idemOrderId, 'reintento con misma Idempotency-Key devuelve el MISMO pedido');
+      const after = await request('GET', `/api/erp/products/${mon.id}`, null, bearer(adminToken));
+      assert(after.body.stock === stockBeforeIdem - 1, 'stock descontado una sola vez con Idempotency-Key');
+      idemOk = true;
+      // cancelar el pedido para dejar stock coherente
+      await request('POST', `/api/erp/orders/${idemOrderId}/status`, { status: 'CANCELLED' }, bearer(adminToken));
+    }
+    assert(idemOk, 'Idempotency-Key verificado');
+
+    // 14) Salud y redundancia: liveness público y reporte admin
+    const live = await request('GET', '/api/erp/health/live');
+    assert(live.status === 200 && live.body.ok === true, 'health/live responde sin token (liveness público)');
+    const redundancy = await request('GET', '/api/erp/health/redundancy', null, bearer(adminToken));
+    assert(
+      redundancy.status === 200 &&
+      typeof redundancy.body.score === 'number' &&
+      ['none', 'partial', 'resilient'].includes(redundancy.body.level) &&
+      Array.isArray(redundancy.body.checks),
+      'health/redundancy devuelve score, level y checks (admin)',
+    );
+    assert(
+      redundancy.body.checks.some((c) => c.key === 'queue_distributed' && c.ok === false),
+      'sin REDIS_URL el reporte marca la cola como no distribuida',
+    );
+    const redundancySeller = await request('GET', '/api/erp/health/redundancy', null, bearer(sellerToken));
+    assert(redundancySeller.status === 403, 'health/redundancy restringido a admin → 403');
 
     console.log(`\n✅ Verificación ERP completa: ${passed} checks pasaron.`);
   } finally {

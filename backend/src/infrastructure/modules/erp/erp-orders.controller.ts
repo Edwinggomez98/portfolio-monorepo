@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Inject,
@@ -28,7 +29,7 @@ import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
-import { AUDIT_LOG, AuditLogRepository } from '../../../application/ports/output/audit-log.port';
+import { ErpAuditQueueService } from './erp-audit-queue.service';
 import { buildErpConfig } from '../../config/erp.config';
 
 export class CreateOrderLineDto {
@@ -80,7 +81,7 @@ export class ErpOrdersController {
 
   constructor(
     private readonly orders: OrdersUseCase,
-    @Inject(AUDIT_LOG) private readonly audit: AuditLogRepository,
+    private readonly audit: ErpAuditQueueService,
     config: ConfigService,
   ) {
     this.erp = buildErpConfig(config);
@@ -109,22 +110,25 @@ export class ErpOrdersController {
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
-    summary: 'Crear pedido (descuenta stock atómicamente, 409 si no hay stock)',
+    summary: 'Crear pedido (descuenta stock atómicamente, 409 si no hay stock). Acepta Idempotency-Key',
   })
-  async create(@Body() dto: CreateOrderDto, @CurrentUser() user: ErpUserContext) {
+  async create(
+    @Body() dto: CreateOrderDto,
+    @CurrentUser() user: ErpUserContext,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    const key = idempotencyKey?.trim();
     const order = await this.orders.create({
       customerName: dto.customerName,
       lines: dto.lines,
       createdBy: user.id,
       taxRateBps: Math.round(this.erp.taxRate * 100),
+      ...(key
+        ? { idempotency: { scope: `order:create:user:${user.id}`, key: key.slice(0, 120) } }
+        : {}),
     });
-    await this.audit.record({
-      userId: user.id,
-      action: 'ORDER_CREATE',
-      entity: 'order',
-      entityId: order.id,
-      payload: { customerName: order.customerName, totalCents: order.totalCents },
-    });
+    // ORDER_CREATE se registra en el outbox dentro de la transacción de
+    // createAtomically (cero pérdida).
     return order;
   }
 
@@ -145,21 +149,8 @@ export class ErpOrdersController {
       Math.round(this.erp.taxRate * 100),
       user.id,
     );
-    await this.audit.record({
-      userId: user.id,
-      action: 'ORDER_STATUS',
-      entity: 'order',
-      entityId: id,
-      payload: { status: dto.status },
-    });
-    if (dto.status === 'PAID') {
-      await this.audit.record({
-        userId: user.id,
-        action: 'INVOICE_ISSUE',
-        entity: 'order',
-        entityId: id,
-      });
-    }
+    // ORDER_STATUS / INVOICE_ISSUE se registran en el outbox dentro de la
+    // transacción de updateStatus (cero pérdida).
     return order;
   }
 }

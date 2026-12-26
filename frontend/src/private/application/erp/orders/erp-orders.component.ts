@@ -220,9 +220,9 @@ export class ErpOrdersComponent implements OnInit {
     this.load();
     this.productsLoading.set(true);
     this.productsError.set(false);
-    this.productsSvc.list().subscribe({
-      next: (list) => {
-        this.products.set(list);
+    this.productsSvc.list({ limit: 200 }).subscribe({
+      next: (page) => {
+        this.products.set(page.items);
         this.productsLoading.set(false);
       },
       error: () => {
@@ -291,8 +291,8 @@ export class ErpOrdersComponent implements OnInit {
       next: () => {
         this.createOpen.set(false);
         this.load();
-        this.productsSvc.list().subscribe({
-          next: (list) => this.products.set(list),
+        this.productsSvc.list({ limit: 200 }).subscribe({
+          next: (page) => this.products.set(page.items),
           error: () => undefined,
         });
       },

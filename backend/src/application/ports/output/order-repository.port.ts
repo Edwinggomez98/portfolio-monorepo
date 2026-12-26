@@ -9,6 +9,8 @@ export interface CreateOrderInput {
   createdBy: number;
   /** Tasa de impuesto en basis points (ej. 16% = 1600). */
   taxRateBps: number;
+  /** Si se pasa, la creación es idempotente por (scope, key). */
+  idempotency?: { scope: string; key: string };
 }
 
 export interface OrderRepository {

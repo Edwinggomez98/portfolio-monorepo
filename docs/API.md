@@ -106,7 +106,8 @@ Devuelve `{ id, email, role }` del token actual.
 
 | Método | Ruta | Rol | Descripción |
 |---|---|---|---|
-| GET | `/` | admin, seller | Lista productos no archivados. |
+| GET | `/` | admin, seller | Lista productos no archivados, **paginado**: `?limit=1..200` (default 50), `?offset` y `?search=` (SKU/nombre, ILIKE). Devuelve `{ items, total }`. |
+| GET | `/summary` | admin, seller | KPIs de inventario: `{ total, lowStockCount, lowStock[] }` (calculados en SQL). |
 | GET | `/moves` | admin, seller | Últimos movimientos de inventario (global). |
 | GET | `/:id` | admin, seller | Detalle de producto; `404` si no existe. |
 | GET | `/:id/moves` | admin, seller | Movimientos del producto (más recientes primero). |
@@ -173,7 +174,7 @@ curl -X POST http://localhost:3000/api/erp/products/1/stock \
 |---|---|---|---|
 | GET | `/` | admin, seller | Lista pedidos con sus líneas. |
 | GET | `/:id` | admin, seller | Detalle de pedido con líneas. |
-| POST | `/` | admin, seller | Crea pedido `PENDING` y descuenta stock atómicamente. |
+| POST | `/` | admin, seller | Crea pedido `PENDING` y descuenta stock atómicamente. Acepta `Idempotency-Key`: un reintento con la misma clave devuelve el mismo pedido sin descontar stock dos veces. |
 | POST | `/:id/status` | **admin** | Transición de estado; `PENDING→PAID` emite factura. |
 | GET | `/:id/invoice` | **admin** | Factura del pedido (`null` si aún no emitida). |
 

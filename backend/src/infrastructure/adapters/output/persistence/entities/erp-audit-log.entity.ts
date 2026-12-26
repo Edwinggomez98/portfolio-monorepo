@@ -33,4 +33,8 @@ export class ErpAuditLogEntity {
   @Index()
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;
+
+  /** Idempotencia de la cola: un reintento del mismo evento no duplica la fila. */
+  @Column({ type: 'varchar', length: 100, name: 'event_id', nullable: true, unique: true })
+  eventId: string | null;
 }

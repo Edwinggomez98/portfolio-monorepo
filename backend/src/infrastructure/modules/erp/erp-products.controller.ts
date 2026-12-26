@@ -10,9 +10,10 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiProperty, ApiPropertyOptional, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   IsIn,
@@ -21,6 +22,7 @@ import {
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
   Min,
 } from 'class-validator';
@@ -28,7 +30,7 @@ import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
 import { ProductsUseCase } from '../../../application/use-cases/catalog/products.use-case';
-import { AUDIT_LOG, AuditLogRepository } from '../../../application/ports/output/audit-log.port';
+import { ErpAuditQueueService } from './erp-audit-queue.service';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const normalizeSku = ({ value }: { value: unknown }) =>
@@ -127,6 +129,30 @@ export class AdjustStockDto {
   reason: string;
 }
 
+export class ListProductsQueryDto {
+  @ApiPropertyOptional({ default: 50, maximum: 200, description: 'Tamaño de página (1-200)' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+
+  @ApiPropertyOptional({ default: 0, description: 'Desplazamiento' })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  offset?: number;
+
+  @ApiPropertyOptional({ description: 'Búsqueda por SKU o nombre (ILIKE)' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MaxLength(200)
+  search?: string;
+}
+
 @ApiTags('erp/products')
 @ApiBearerAuth()
 @Controller('erp/products')
@@ -134,13 +160,27 @@ export class AdjustStockDto {
 export class ErpProductsController {
   constructor(
     private readonly products: ProductsUseCase,
-    @Inject(AUDIT_LOG) private readonly audit: AuditLogRepository,
+    private readonly audit: ErpAuditQueueService,
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Listar productos (admin y vendedor)' })
-  list() {
-    return this.products.list(false);
+  @ApiOperation({ summary: 'Listar productos paginados (admin y vendedor)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'offset', required: false, type: Number })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  list(@Query() query: ListProductsQueryDto) {
+    return this.products.listPage({
+      includeArchived: false,
+      limit: query.limit,
+      offset: query.offset,
+      search: query.search,
+    });
+  }
+
+  @Get('summary')
+  @ApiOperation({ summary: 'KPIs de inventario: total y stock bajo (admin y vendedor)' })
+  summary() {
+    return this.products.summary();
   }
 
   @Get('moves')

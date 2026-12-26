@@ -3,7 +3,10 @@ import {
   AdjustStockInput,
   CreateProductInput,
   PRODUCT_REPOSITORY,
+  ProductListOptions,
+  ProductPage,
   ProductRepository,
+  ProductSummary,
   UpdateProductInput,
 } from '../../ports/output/product-repository.port';
 import { Product } from '../../../domain/models/product.model';
@@ -23,6 +26,14 @@ export class ProductsUseCase {
 
   list(includeArchived = false): Promise<Product[]> {
     return this.products.findAll(includeArchived);
+  }
+
+  listPage(options: ProductListOptions): Promise<ProductPage> {
+    return this.products.findPage(options);
+  }
+
+  summary(): Promise<ProductSummary> {
+    return this.products.findSummary();
   }
 
   async getById(id: number): Promise<Product> {

@@ -19,6 +19,9 @@ import {
   canTransition,
 } from '../../../../../domain/models/order.model';
 import { Invoice } from '../../../../../domain/models/invoice.model';
+import { AuditOutbox, AUDIT_OUTBOX } from '../../../../../application/ports/output/audit-outbox.port';
+import { AuditEntry } from '../../../../../application/ports/output/audit-log.port';
+import { Inject } from '@nestjs/common';
 import {
   DomainConflictError,
   DomainNotFoundError,
@@ -36,6 +39,7 @@ export class TypeOrmOrderRepository implements OrderRepository {
     @InjectRepository(ErpInvoiceEntity)
     private readonly invoicesRepo: Repository<ErpInvoiceEntity>,
     private readonly dataSource: DataSource,
+    @Inject(AUDIT_OUTBOX) private readonly auditOutbox: AuditOutbox,
   ) {}
 
   async findAll(): Promise<Order[]> {
@@ -119,53 +123,72 @@ export class TypeOrmOrderRepository implements OrderRepository {
    * Transacción atómica de creación de pedido (ERP.md §5.1).
    * Un único DataSource.transaction garantiza que stock, movimientos, orden
    * e items se confirmen o se reviertan juntos.
+   *
+   * Optimización para carga concurrente: se bloquean TODOS los productos en
+   * una sola consulta (en orden ascendente de id para evitar deadlocks), se
+   * reutilizan stock/precio/archived del propio SELECT FOR UPDATE (sin N+1)
+   * y los movimientos/ítems se insertan en batch.
    */
   async createAtomically(input: CreateOrderInput): Promise<Order> {
     const lines = this.mergeDuplicateLines(input.lines);
+    if (lines.length === 0) {
+      throw new DomainNotFoundError('El pedido requiere al menos una línea');
+    }
 
     return this.dataSource.transaction(async (manager) => {
-      const productRepo = manager.getRepository(ErpProductEntity);
       const itemRepo = manager.getRepository(ErpOrderItemEntity);
       const orderRepo = manager.getRepository(ErpOrderEntity);
       const moveRepo = manager.getRepository(ErpInventoryMoveEntity);
 
-      // 1) Bloquear filas en orden ascendente de id para evitar deadlocks.
-      //    SELECT ... FOR UPDATE impide que otra transacción lea y descuente
-      //    el mismo stock a la vez (ERP.md §5.1).
-      const sortedLines = [...lines].sort((a, b) => a.productId - b.productId);
-      const lockedStock = new Map<number, number>();
-
-      for (const line of sortedLines) {
-        const rows: Array<{ id: number; stock: number }> = await manager.query(
-          'SELECT id, stock FROM erp_products WHERE id = $1 FOR UPDATE',
-          [line.productId],
+      // 0) Idempotencia: si esta (scope, key) ya creó un pedido, devolverlo
+      //    sin volver a descontar stock (reintento tras respuesta perdida).
+      if (input.idempotency) {
+        const existing: Array<{ order_id: number }> = await manager.query(
+          'SELECT order_id FROM erp_idempotency_keys WHERE scope = $1 AND key = $2',
+          [input.idempotency.scope, input.idempotency.key],
         );
-        const row = rows[0];
-        if (!row) {
-          throw new DomainNotFoundError(`Producto ${line.productId} no encontrado`);
+        if (existing[0]) {
+          const prev = await this.findById(existing[0].order_id);
+          if (prev) return prev;
         }
-        lockedStock.set(line.productId, row.stock);
       }
+
+      // 1) Bloquear todas las filas en una única consulta, en orden ascendente
+      //    de id para evitar deadlocks. SELECT ... FOR UPDATE dentro de la
+      //    transacción impide que otra transacción descuente el mismo stock
+      //    a la vez (ERP.md §5.1).
+      const sortedLines = [...lines].sort((a, b) => a.productId - b.productId);
+      const ids = sortedLines.map((l) => l.productId);
+      const placeholders = ids.map((_, i) => `$${i + 1}`).join(', ');
+      const lockedRows: Array<{
+        id: number;
+        stock: number;
+        price_cents: number;
+        archived_at: Date | null;
+      }> = await manager.query(
+        `SELECT id, stock, price_cents, archived_at FROM erp_products WHERE id IN (${placeholders}) ORDER BY id FOR UPDATE`,
+        ids,
+      );
+      const lockedById = new Map(lockedRows.map((r) => [r.id, r]));
 
       // 2) Validar stock y calcular totales (snapshot de precio al crear el ítem).
       let totalCents = 0;
       const prepared: Array<{ productId: number; qty: number; unitPriceCents: number; lineTotalCents: number }> = [];
 
       for (const line of sortedLines) {
-        const product = await productRepo.findOneBy({ id: line.productId });
-        if (!product || product.archivedAt) {
+        const row = lockedById.get(line.productId);
+        if (!row || row.archived_at) {
           throw new DomainNotFoundError(`Producto ${line.productId} no encontrado o archivado`);
         }
-        const available = lockedStock.get(line.productId)!;
-        if (available < line.qty) {
-          throw new InsufficientStockError(line.productId, line.qty, available);
+        if (row.stock < line.qty) {
+          throw new InsufficientStockError(line.productId, line.qty, row.stock);
         }
-        const lineTotal = product.priceCents * line.qty;
+        const lineTotal = row.price_cents * line.qty;
         totalCents += lineTotal;
         prepared.push({
           productId: line.productId,
           qty: line.qty,
-          unitPriceCents: product.priceCents,
+          unitPriceCents: row.price_cents,
           lineTotalCents: lineTotal,
         });
       }
@@ -179,24 +202,50 @@ export class TypeOrmOrderRepository implements OrderRepository {
       });
       const savedOrder = await orderRepo.save(order);
 
-      // 4) Descontar stock e insertar movimiento OUT por cada línea.
+      // Idempotencia: guardar (scope, key) → orderId en la MISMA transacción.
+      // Ante dos reintentos concurrentes, el segundo choca con la PK y hace
+      // rollback de su propio trabajo (no duplica el pedido).
+      if (input.idempotency) {
+        try {
+          await manager.query(
+            'INSERT INTO erp_idempotency_keys (scope, key, order_id) VALUES ($1, $2, $3)',
+            [input.idempotency.scope, input.idempotency.key, savedOrder.id],
+          );
+        } catch (err) {
+          if ((err as { code?: string }).code === '23505') {
+            const existing: Array<{ order_id: number }> = await manager.query(
+              'SELECT order_id FROM erp_idempotency_keys WHERE scope = $1 AND key = $2',
+              [input.idempotency.scope, input.idempotency.key],
+            );
+            const prev = existing[0] ? await this.findById(existing[0].order_id) : null;
+            if (prev) return prev;
+          }
+          throw err;
+        }
+      }
+
+      // 4) Descontar stock por línea (los ids ya están bloqueados por esta
+      //    transacción) y registrar los movimientos OUT en un solo batch.
       for (const p of prepared) {
         await manager.query(
           'UPDATE erp_products SET stock = stock - $1::int, updated_at = now() WHERE id = $2::int',
           [p.qty, p.productId],
         );
-        const move = moveRepo.create({
-          productId: p.productId,
-          type: 'OUT',
-          qty: p.qty,
-          reason: `Venta pedido #${savedOrder.id}`,
-          refOrderId: savedOrder.id,
-          createdBy: input.createdBy,
-        });
-        await moveRepo.save(move);
       }
+      await moveRepo.save(
+        prepared.map((p) =>
+          moveRepo.create({
+            productId: p.productId,
+            type: 'OUT',
+            qty: p.qty,
+            reason: `Venta pedido #${savedOrder.id}`,
+            refOrderId: savedOrder.id,
+            createdBy: input.createdBy,
+          }),
+        ),
+      );
 
-      // 5) Insertar líneas del pedido.
+      // 5) Insertar líneas del pedido en batch.
       const items = prepared.map((p) =>
         itemRepo.create({
           orderId: savedOrder.id,
@@ -207,6 +256,21 @@ export class TypeOrmOrderRepository implements OrderRepository {
         }),
       );
       const savedItems = await itemRepo.save(items);
+
+      // Outbox de auditoría EN LA MISMA TRANSACCIÓN: si el pedido hace commit,
+      // el evento ORDER_CREATE existe aunque el proceso muera justo después.
+      await this.auditOutbox.enqueue(
+        [
+          {
+            userId: input.createdBy,
+            action: 'ORDER_CREATE',
+            entity: 'order',
+            entityId: savedOrder.id,
+            payload: { customerName: savedOrder.customerName, totalCents: savedOrder.totalCents },
+          },
+        ],
+        { manager },
+      );
 
       return this.toOrder(savedOrder, savedItems.map((it) => this.toItem(it)));
     });
@@ -251,6 +315,27 @@ export class TypeOrmOrderRepository implements OrderRepository {
 
       order.status = nextStatus;
       await orderRepo.save(order);
+
+      // Outbox de auditoría en la MISMA transacción (cero pérdida).
+      const auditEntries: AuditEntry[] = [
+        {
+          userId: actorUserId,
+          action: 'ORDER_STATUS',
+          entity: 'order',
+          entityId: orderId,
+          payload: { status: nextStatus },
+        },
+      ];
+      if (nextStatus === ORDER_STATUS.PAID) {
+        auditEntries.push({
+          userId: actorUserId,
+          action: 'INVOICE_ISSUE',
+          entity: 'order',
+          entityId: orderId,
+          payload: {},
+        });
+      }
+      await this.auditOutbox.enqueue(auditEntries, { manager });
     });
 
     // Devolver el pedido completo (con sus líneas), igual que GET /orders/:id.
@@ -281,29 +366,40 @@ export class TypeOrmOrderRepository implements OrderRepository {
     actorUserId: number,
   ): Promise<void> {
     const items = await manager.getRepository(ErpOrderItemEntity).findBy({ orderId });
-    const sorted = [...items].sort((a, b) => a.productId - b.productId);
-    const moveRepo = manager.getRepository(ErpInventoryMoveEntity);
+    if (items.length === 0) return;
 
-    for (const item of sorted) {
-      await manager.query(
-        'SELECT id FROM erp_products WHERE id = $1 FOR UPDATE',
-        [item.productId],
-      );
+    // Agrupar por producto y bloquear en una sola consulta ordenada por id.
+    const qtyByProduct = new Map<number, number>();
+    for (const item of items) {
+      qtyByProduct.set(item.productId, (qtyByProduct.get(item.productId) ?? 0) + item.qty);
+    }
+    const sortedIds = Array.from(qtyByProduct.keys()).sort((a, b) => a - b);
+    const placeholders = sortedIds.map((_, i) => `$${i + 1}`).join(', ');
+    await manager.query(
+      `SELECT id FROM erp_products WHERE id IN (${placeholders}) ORDER BY id FOR UPDATE`,
+      sortedIds,
+    );
+
+    const moveRepo = manager.getRepository(ErpInventoryMoveEntity);
+    for (const productId of sortedIds) {
+      const qty = qtyByProduct.get(productId)!;
       await manager.query(
         'UPDATE erp_products SET stock = stock + $1::int, updated_at = now() WHERE id = $2::int',
-        [item.qty, item.productId],
+        [qty, productId],
       );
-      await moveRepo.save(
+    }
+    await moveRepo.save(
+      sortedIds.map((productId) =>
         moveRepo.create({
-          productId: item.productId,
+          productId,
           type: 'IN',
-          qty: item.qty,
+          qty: qtyByProduct.get(productId)!,
           reason: `Cancelación pedido #${orderId}`,
           refOrderId: orderId,
           createdBy: actorUserId,
         }),
-      );
-    }
+      ),
+    );
   }
 
   /** Emite factura consecutiva con totales congelados dentro de la transacción actual. */

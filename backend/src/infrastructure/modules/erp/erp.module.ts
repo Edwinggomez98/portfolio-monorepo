@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
+import { ErpQueueModule } from './erp-queue.module';
 import { ErpUserEntity } from '../../adapters/output/persistence/entities/erp-user.entity';
 import { ErpProductEntity } from '../../adapters/output/persistence/entities/erp-product.entity';
 import { ErpInventoryMoveEntity } from '../../adapters/output/persistence/entities/erp-inventory-move.entity';
@@ -9,6 +10,8 @@ import { ErpOrderItemEntity } from '../../adapters/output/persistence/entities/e
 import { ErpInvoiceEntity } from '../../adapters/output/persistence/entities/erp-invoice.entity';
 import { ErpAuditLogEntity } from '../../adapters/output/persistence/entities/erp-audit-log.entity';
 import { ErpJobRunEntity } from '../../adapters/output/persistence/entities/erp-job-run.entity';
+import { ErpAuditOutboxEntity } from '../../adapters/output/persistence/entities/erp-audit-outbox.entity';
+import { ErpIdempotencyKeyEntity } from '../../adapters/output/persistence/entities/erp-idempotency-key.entity';
 
 import { TypeOrmUserRepository } from '../../adapters/output/persistence/repositories/erp-user.repository';
 import { TypeOrmProductRepository } from '../../adapters/output/persistence/repositories/erp-product.repository';
@@ -23,6 +26,7 @@ import { PRODUCT_REPOSITORY } from '../../../application/ports/output/product-re
 import { INVENTORY_MOVE_REPOSITORY } from '../../../application/ports/output/inventory-repository.port';
 import { ORDER_REPOSITORY } from '../../../application/ports/output/order-repository.port';
 import { AUDIT_LOG } from '../../../application/ports/output/audit-log.port';
+import { AUDIT_OUTBOX } from '../../../application/ports/output/audit-outbox.port';
 import { PASSWORD_HASHER } from '../../../application/ports/output/password-hasher.port';
 import { TOKEN_SERVICE } from '../../../application/ports/output/token-service.port';
 
@@ -36,6 +40,10 @@ import { ErpProductsController } from './erp-products.controller';
 import { ErpOrdersController } from './erp-orders.controller';
 import { ErpInvoicesController } from './erp-invoices.controller';
 import { ErpAuditController } from './erp-audit.controller';
+import { ErpAuditQueueService } from './erp-audit-queue.service';
+import { ErpAuditOutboxRepository } from './erp-audit-outbox.repository';
+import { ErpHealthController } from './erp-health.controller';
+import { ErpHealthService } from './erp-health.service';
 import { ErpResetService } from './erp-reset.service';
 import { ErpResetController } from './erp-reset.controller';
 
@@ -48,10 +56,12 @@ const ENTITIES = [
   ErpInvoiceEntity,
   ErpAuditLogEntity,
   ErpJobRunEntity,
+  ErpAuditOutboxEntity,
+  ErpIdempotencyKeyEntity,
 ];
 
 @Module({
-  imports: [TypeOrmModule.forFeature(ENTITIES), JwtModule.register({})],
+  imports: [TypeOrmModule.forFeature(ENTITIES), JwtModule.register({}), ErpQueueModule],
   controllers: [
     ErpAuthController,
     ErpProductsController,
@@ -59,6 +69,7 @@ const ENTITIES = [
     ErpInvoicesController,
     ErpAuditController,
     ErpResetController,
+    ErpHealthController,
   ],
   providers: [
     { provide: USER_REPOSITORY, useClass: TypeOrmUserRepository },
@@ -66,12 +77,15 @@ const ENTITIES = [
     { provide: INVENTORY_MOVE_REPOSITORY, useClass: TypeOrmInventoryMoveRepository },
     { provide: ORDER_REPOSITORY, useClass: TypeOrmOrderRepository },
     { provide: AUDIT_LOG, useClass: TypeOrmAuditLogRepository },
+    { provide: AUDIT_OUTBOX, useClass: ErpAuditOutboxRepository },
     { provide: PASSWORD_HASHER, useClass: BcryptPasswordHasher },
     { provide: TOKEN_SERVICE, useClass: JwtAccessTokenService },
     LoginUseCase,
     ProductsUseCase,
     OrdersUseCase,
     ErpAuthGuard,
+    ErpAuditQueueService,
+    ErpHealthService,
     ErpResetService,
   ],
   exports: [

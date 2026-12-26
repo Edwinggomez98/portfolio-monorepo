@@ -109,35 +109,27 @@ const WARMUP_MESSAGES = [
                 <p class="mb-2">Fields were prefilled for you — just hit <span class="font-semibold">Sign in</span>.</p>
               }
               <div class="flex items-center justify-between gap-2">
+                <span class="text-left">
+                  Demo admin: {{ demo()!.admin!.username || demo()!.admin!.email }} / {{ demo()!.admin!.password }}
+                </span>
                 <button
                   type="button"
                   (click)="useDemo('admin')"
-                  class="text-left hover:text-primary dark:hover:text-accent transition-colors"
-                >
-                  Demo admin: {{ demo()!.admin!.username || demo()!.admin!.email }} / {{ demo()!.admin!.password }}
-                </button>
-                <button
-                  type="button"
-                  (click)="copyDemo('admin')"
-                  class="shrink-0 rounded border border-gray-300 dark:border-gray-600 px-2 py-0.5 hover:text-primary dark:hover:text-accent transition-colors"
-                >
-                  {{ copied() === 'admin' ? 'Copied' : 'Copy' }}
-                </button>
+                  class="shrink-0 rounded border border-gray-300 dark:border-gray-600 px-2 py-0.5 font-semibold hover:text-primary dark:hover:text-accent transition-colors"
+         >
+                  Set
+         </button>
               </div>
-              <div class="flex items-center justify-between gap-2 mt-1">
+       <div class="flex items-center justify-between gap-2 mt-1">
+                <span class="text-left">
+                  Demo seller: {{ demo()!.seller!.username || demo()!.seller!.email }} / {{ demo()!.seller!.password }}
+                </span>
                 <button
                   type="button"
                   (click)="useDemo('seller')"
-                  class="text-left hover:text-primary dark:hover:text-accent transition-colors"
+                  class="shrink-0 rounded border border-gray-300 dark:border-gray-600 px-2 py-0.5 font-semibold hover:text-primary dark:hover:text-accent transition-colors"
                 >
-                  Demo seller: {{ demo()!.seller!.username || demo()!.seller!.email }} / {{ demo()!.seller!.password }}
-                </button>
-                <button
-                  type="button"
-                  (click)="copyDemo('seller')"
-                  class="shrink-0 rounded border border-gray-300 dark:border-gray-600 px-2 py-0.5 hover:text-primary dark:hover:text-accent transition-colors"
-                >
-                  {{ copied() === 'seller' ? 'Copied' : 'Copy' }}
+                  Set
                 </button>
               </div>
             </div>
@@ -165,7 +157,6 @@ export class ErpLoginComponent {
   readonly isDev = !environment.production;
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
-  readonly copied = signal<'admin' | 'seller' | null>(null);
   readonly demoMode = signal(false);
   readonly demo = signal<{
     demoMode: boolean;
@@ -250,19 +241,6 @@ export class ErpLoginComponent {
     if (!entry) return;
     this.email = entry.username || entry.email;
     this.password = entry.password;
-  }
-
-  copyDemo(role: 'admin' | 'seller'): void {
-    const creds = this.demo();
-    const entry = role === 'admin' ? creds?.admin : creds?.seller;
-    if (!entry) return;
-    const user = entry.username || entry.email;
-    void navigator.clipboard?.writeText(`${user} / ${entry.password}`).then(() => {
-      this.copied.set(role);
-      setTimeout(() => {
-        if (this.copied() === role) this.copied.set(null);
-      }, 1500);
-    });
   }
 
   submit(): void {

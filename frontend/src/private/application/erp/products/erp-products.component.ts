@@ -38,6 +38,21 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
         </div>
       }
 
+      <!-- Búsqueda y paginación -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <input
+          type="search"
+          [ngModel]="search()"
+          (ngModelChange)="onSearch($event)"
+          name="search"
+          class="input-field sm:max-w-sm"
+          placeholder="Search by SKU or name…"
+        />
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          Showing {{ products().length }} of {{ total() }}
+        </p>
+      </div>
+
       <!-- Tabla de productos -->
       <div class="card overflow-x-auto p-0">
         <table class="w-full text-sm">
@@ -101,6 +116,27 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
           </tbody>
         </table>
       </div>
+
+      <!-- Paginación -->
+      @if (totalPages() > 1) {
+        <div class="flex items-center justify-between gap-3 text-sm">
+          <button
+            type="button"
+            (click)="changePage(-1)"
+            [disabled]="page() === 0 || loading()"
+            class="btn-outline text-xs px-3 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >← Prev</button>
+          <span class="text-gray-500 dark:text-gray-400">
+            Page {{ page() + 1 }} of {{ totalPages() }}
+          </span>
+          <button
+            type="button"
+            (click)="changePage(1)"
+            [disabled]="page() >= totalPages() - 1 || loading()"
+            class="btn-outline text-xs px-3 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+          >Next →</button>
+        </div>
+      }
     </div>
 
     <!-- Modal crear/editar -->
@@ -303,19 +339,46 @@ export class ErpProductsComponent implements OnInit {
     this.load();
   }
 
+  readonly page = signal(0);
+  readonly pageSize = signal(50);
+  readonly total = signal(0);
+  readonly search = signal('');
+
+  totalPages = () => Math.max(1, Math.ceil(this.total() / this.pageSize()));
+
+  onSearch(value: string): void {
+    this.search.set(value);
+    this.page.set(0);
+    this.load();
+  }
+
+  changePage(delta: number): void {
+    const next = this.page() + delta;
+    if (next < 0 || next >= this.totalPages()) return;
+    this.page.set(next);
+    this.load();
+  }
+
   load(): void {
     this.loading.set(true);
     this.error.set(null);
-    this.productsSvc.list().subscribe({
-      next: (list) => {
-        this.products.set(list);
-        this.loading.set(false);
-      },
-      error: () => {
-        this.loading.set(false);
-        this.error.set('Unable to load products.');
-      },
-    });
+    this.productsSvc
+      .list({
+        limit: this.pageSize(),
+        offset: this.page() * this.pageSize(),
+        search: this.search().trim() || undefined,
+      })
+      .subscribe({
+        next: (page) => {
+          this.products.set(page.items);
+          this.total.set(page.total);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loading.set(false);
+          this.error.set('Unable to load products.');
+        },
+      });
   }
 
   openCreate(): void {
