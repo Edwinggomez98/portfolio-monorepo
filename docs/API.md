@@ -56,8 +56,12 @@ curl http://localhost:3000/api/erp/auth/wake
 ```
 
 ```json
-{ "ok": true }
+{ "ok": true, "instanceId": "1234-ab12cd", "startedAt": "2026-12-26T10:00:00.000Z" }
 ```
+
+`instanceId` cambia en cada arranque del backend: el frontend lo guarda al
+hacer login y lo compara en el arranque de la app y en las navegaciones para
+detectar un reinicio/redeploy y re-validar el token contra `/erp/auth/me`.
 
 ### `GET /api/erp/auth/demo-credentials` — Público
 
@@ -98,7 +102,14 @@ curl -X POST http://localhost:3000/api/erp/auth/login \
 
 ### `GET /api/erp/auth/me` — Autenticado
 
-Devuelve `{ id, email, role }` del token actual.
+Devuelve `{ id, email, role }` del token actual. Es el **auth check** del
+frontend: el guard de rutas del ERP lo llama en cada navegación protegida y,
+si responde `401` (token expirado o backend reiniciado con otra config), el
+frontend **limpia el token** (`erp_access_token`, `erp_user`,
+`erp_backend_instance`) y redirige a `/erp/login?reason=session_expired`.
+Lo mismo hace el interceptor `erpUnauthorizedInterceptor` ante cualquier `401`
+de `/api/erp/*` (excluyendo los endpoints públicos de auth y `/me`):
+la sesión inválida nunca queda guardada en el navegador.
 
 ---
 

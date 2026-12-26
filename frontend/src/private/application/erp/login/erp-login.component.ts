@@ -1,7 +1,7 @@
 import { Component, DestroyRef, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Subscription, timer } from 'rxjs';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
@@ -92,6 +92,12 @@ const WARMUP_MESSAGES = [
               />
             </div>
 
+            @if (sessionExpired() && !error()) {
+              <p class="text-sm rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-amber-800 dark:text-amber-300" role="status">
+                Your session is no longer valid (the server restarted or the token expired). Please sign in again.
+              </p>
+            }
+
             @if (error()) {
               <p class="text-sm text-red-600 dark:text-red-400" role="alert">{{ error() }}</p>
             }
@@ -155,6 +161,7 @@ const WARMUP_MESSAGES = [
 export class ErpLoginComponent {
   private auth = inject(ErpAuthService);
   private router = inject(Router);
+  private route = inject(ActivatedRoute);
   private destroyRef = inject(DestroyRef);
   // Instancia el ThemeService también en el login (aplica el tema guardado en carga directa).
   theme = inject(ThemeService);
@@ -165,6 +172,10 @@ export class ErpLoginComponent {
   readonly isDev = !environment.production;
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** Motivo de la redirección (p. ej. `session_expired` tras 401). */
+  readonly sessionExpired = signal(false);
+  // Si ya hay token válido (p. ej. al navegar a /erp/login manualmente) no
+  // mostramos el aviso de sesión expirada.
   readonly demoMode = signal(false);
   readonly demo = signal<{
     demoMode: boolean;
@@ -180,6 +191,9 @@ export class ErpLoginComponent {
   private warmupDone = false;
 
   constructor() {
+    if (this.route.snapshot.queryParamMap.get('reason') === 'session_expired') {
+      this.sessionExpired.set(true);
+    }
     this.startWarmupLoader();
     this.destroyRef.onDestroy(() => {
       this.msgTimer?.unsubscribe();
@@ -255,6 +269,7 @@ export class ErpLoginComponent {
     if (!this.email || !this.password) return;
     this.loading.set(true);
     this.error.set(null);
+    this.sessionExpired.set(false);
     this.auth.login(this.email.trim(), this.password).subscribe({
       next: () => {
         this.loading.set(false);

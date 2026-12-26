@@ -494,6 +494,22 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     // 14) Salud y redundancia: liveness público y reporte admin
     const live = await request('GET', '/api/erp/health/live');
     assert(live.status === 200 && live.body.ok === true, 'health/live responde sin token (liveness público)');
+
+    // 14b) Auth check y wake: token inválido → 401 en /me; wake expone instanceId
+    const wake = await request('GET', '/api/erp/auth/wake');
+    assert(
+      wake.status === 200 && wake.body.ok === true && typeof wake.body.instanceId === 'string' && wake.body.instanceId.length > 0,
+      'auth/wake expone instanceId para detectar reinicios del backend',
+    );
+    const meInvalid = await request('GET', '/api/erp/auth/me', null, { Authorization: 'Bearer token.invalido' });
+    assert(meInvalid.status === 401, 'auth/me con token inválido → 401 (auth check del guard)');
+    const meNoToken = await request('GET', '/api/erp/auth/me');
+    assert(meNoToken.status === 401, 'auth/me sin token → 401');
+    const meValid = await request('GET', '/api/erp/auth/me', null, bearer(adminToken));
+    assert(
+      meValid.status === 200 && meValid.body.email === 'admin@erp.demo' && meValid.body.role === 'admin',
+      'auth/me con token válido devuelve el usuario autenticado',
+    );
     const redundancy = await request('GET', '/api/erp/health/redundancy', null, bearer(adminToken));
     assert(
       redundancy.status === 200 &&

@@ -8,6 +8,9 @@ import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case';
 import { buildErpConfig } from '../../config/erp.config';
+import { ErpHealthService } from './erp-health.service';
+
+const INSTANCE_STARTED_AT = new Date().toISOString();
 
 export class LoginDto {
   @ApiProperty({ example: 'admin@erp.demo', description: 'Email o usuario (ej. admin)' })
@@ -31,6 +34,7 @@ export class ErpAuthController {
   constructor(
     private readonly loginUseCase: LoginUseCase,
     private readonly config: ConfigService,
+    private readonly health: ErpHealthService,
   ) {
     this.erp = buildErpConfig(config);
   }
@@ -46,7 +50,11 @@ export class ErpAuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Ping ligero para detectar cuándo despierta el backend' })
   wake() {
-    return { ok: true };
+    // instanceId + startedAt permiten al frontend detectar un reinicio del
+    // backend (el JWT firmado con el mismo secreto sigue siendo válido, pero
+    // un reset de demo o un redeploy pueden invalidar la sesión de facto) y
+    // re-validar el token contra /erp/auth/me.
+    return { ok: true, instanceId: this.health.instanceId, startedAt: INSTANCE_STARTED_AT };
   }
 
   /**
