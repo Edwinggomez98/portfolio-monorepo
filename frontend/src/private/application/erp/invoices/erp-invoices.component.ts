@@ -3,12 +3,13 @@ import { CommonModule } from '@angular/common';
 import { Router } from '@angular/router';
 import { ErpInvoicesService } from '../../../infrastructure/services/erp-invoices.service';
 import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
+import { IconComponent } from '../../../../shared/components/icon/icon.component';
 import { ErpInvoice } from '../../../domain/models/erp.model';
 
 @Component({
   selector: 'app-erp-invoices',
   standalone: true,
-  imports: [CommonModule, CentsPipe],
+  imports: [CommonModule, CentsPipe, IconComponent],
   template: `
     <div class="space-y-5">
       <div>
@@ -20,8 +21,10 @@ import { ErpInvoice } from '../../../domain/models/erp.model';
 
       @if (error()) {
         <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
-          <span>{{ error() }}</span>
-          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
+          <span class="flex items-center gap-2"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</span>
+          <button type="button" (click)="load()" class="inline-flex items-center gap-1 text-xs font-semibold underline shrink-0">
+            <app-icon name="refresh" [size]="14" /> Retry
+          </button>
         </div>
       }
 
@@ -29,12 +32,17 @@ import { ErpInvoice } from '../../../domain/models/erp.model';
         <div class="card border-2 border-primary/20 dark:border-crimson/30">
           <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
             <div>
-              <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Invoice</p>
-              <h2 class="text-2xl font-black text-gray-900 dark:text-white">#{{ inv.number }}</h2>
+              <p class="flex items-center gap-1.5 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                <app-icon name="receipt" [size]="14" /> Invoice
+              </p>
+              <h2 class="text-2xl font-bold tabular-nums text-gray-900 dark:text-white">#{{ inv.number }}</h2>
               <p class="text-sm text-gray-500 dark:text-gray-400">Order #{{ inv.orderId }} · issued {{ inv.issuedAt }}</p>
             </div>
             <div class="flex items-center gap-2">
-              <button type="button" (click)="printInvoice(inv)" class="btn-primary text-xs px-3 py-2">Print / PDF</button>
+              <button type="button" (click)="printInvoice(inv)" class="btn-primary text-xs px-3 py-2">
+                <app-icon name="printer" [size]="14" />
+                Print / PDF
+              </button>
               <button type="button" (click)="selected.set(null)" class="btn-outline text-xs px-3 py-2">Close</button>
             </div>
           </div>
@@ -100,8 +108,11 @@ import { ErpInvoice } from '../../../domain/models/erp.model';
                     <button
                type="button"
         (click)="$event.stopPropagation(); printInvoice(inv)"
-               class="text-xs text-primary dark:text-accent hover:underline"
-                    >Print / PDF</button>
+               class="inline-flex items-center gap-1 text-xs text-primary dark:text-accent hover:underline"
+                    >
+                      <app-icon name="printer" [size]="13" />
+                      Print / PDF
+                    </button>
                   </td>
                 </tr>
        }

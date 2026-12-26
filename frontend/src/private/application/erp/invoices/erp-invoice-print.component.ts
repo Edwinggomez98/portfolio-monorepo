@@ -6,6 +6,7 @@ import { switchMap } from 'rxjs';
 import { ErpInvoicesService } from '../../../infrastructure/services/erp-invoices.service';
 import { ErpOrdersService } from '../../../infrastructure/services/erp-orders.service';
 import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
+import { IconComponent } from '../../../../shared/components/icon/icon.component';
 import { ErpInvoice, ErpOrder } from '../../../domain/models/erp.model';
 
 /**
@@ -17,7 +18,7 @@ import { ErpInvoice, ErpOrder } from '../../../domain/models/erp.model';
 @Component({
   selector: 'app-erp-invoice-print',
   standalone: true,
-  imports: [CommonModule, CentsPipe],
+  imports: [CommonModule, CentsPipe, IconComponent],
   template: `
     <div class="min-h-screen bg-gray-100 dark:bg-darkbg print:bg-white px-4 py-8 print:p-0">
       <div class="max-w-3xl mx-auto">
@@ -27,20 +28,29 @@ import { ErpInvoice, ErpOrder } from '../../../domain/models/erp.model';
             type="button"
             (click)="back()"
             class="btn-outline text-xs px-3 py-2"
-          >← Back to invoices</button>
+          >
+            <app-icon name="arrow-left" [size]="14" />
+            Back to invoices
+          </button>
           <div class="flex items-center gap-2">
             <button
               type="button"
               (click)="downloadPdf()"
               [disabled]="downloading() || !invoice()"
               class="btn-outline text-xs px-3 py-2 disabled:opacity-50"
-            >{{ downloading() ? 'Generating…' : 'Download PDF' }}</button>
+            >
+              <app-icon name="download" [size]="14" />
+              {{ downloading() ? 'Generating…' : 'Download PDF' }}
+            </button>
             <button
               type="button"
               (click)="print()"
               [disabled]="!invoice()"
               class="btn-primary text-xs px-3 py-2 disabled:opacity-50"
-            >Print invoice</button>
+            >
+              <app-icon name="printer" [size]="14" />
+              Print invoice
+            </button>
           </div>
         </div>
 
@@ -99,8 +109,10 @@ import { ErpInvoice, ErpOrder } from '../../../domain/models/erp.model';
           </div>
         } @else if (error()) {
           <div class="bg-white rounded-2xl shadow p-8">
-            <p class="text-sm text-red-600 mb-4">{{ error() }}</p>
-            <button type="button" (click)="back()" class="btn-outline text-xs px-3 py-2">← Back</button>
+            <p class="flex items-center gap-2 text-sm text-red-600 mb-4"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</p>
+            <button type="button" (click)="back()" class="btn-outline text-xs px-3 py-2">
+              <app-icon name="arrow-left" [size]="14" /> Back
+            </button>
           </div>
         } @else {
           @if (invoice(); as inv) {

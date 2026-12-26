@@ -7,12 +7,13 @@ import { ErpProductsService } from '../../../infrastructure/services/erp-product
 import { ErpOrdersService } from '../../../infrastructure/services/erp-orders.service';
 import { ErpInvoicesService } from '../../../infrastructure/services/erp-invoices.service';
 import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
+import { IconComponent } from '../../../../shared/components/icon/icon.component';
 import { ErpInvoice, ErpOrder, ErpProduct } from '../../../domain/models/erp.model';
 
 @Component({
   selector: 'app-erp-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterLink, CentsPipe],
+  imports: [CommonModule, RouterLink, CentsPipe, IconComponent],
   template: `
     <div class="space-y-6">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -22,7 +23,10 @@ import { ErpInvoice, ErpOrder, ErpProduct } from '../../../domain/models/erp.mod
             Live snapshot of inventory, orders and invoices.
           </p>
         </div>
-        <a routerLink="/erp/orders" class="btn-primary">+ New order</a>
+        <a routerLink="/erp/orders" class="btn-primary">
+          <app-icon name="plus" [size]="16" />
+          New order
+        </a>
       </div>
 
       @if (loading()) {
@@ -62,23 +66,31 @@ import { ErpInvoice, ErpOrder, ErpProduct } from '../../../domain/models/erp.mod
       } @else {
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="card">
-            <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Products</p>
-            <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ productTotal() }}</p>
+            <p class="flex items-center gap-2 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <app-icon name="box" [size]="14" /> Products
+            </p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{{ productTotal() }}</p>
           </div>
           <div class="card">
-            <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Low stock</p>
-            <p class="mt-1 text-2xl font-bold" [class.text-red-600]="lowStock().length > 0" [class.text-gray-900]="lowStock().length === 0" [class.dark:text-white]="lowStock().length === 0">
+            <p class="flex items-center gap-2 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <app-icon name="alert-triangle" [size]="14" /> Low stock
+            </p>
+            <p class="mt-1 text-2xl font-bold tabular-nums" [class.text-red-600]="lowStock().length > 0" [class.text-gray-900]="lowStock().length === 0" [class.dark:text-white]="lowStock().length === 0">
               {{ lowStock().length }}
             </p>
           </div>
           <div class="card">
-            <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Orders</p>
-            <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ orders().length }}</p>
+            <p class="flex items-center gap-2 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+              <app-icon name="shopping-cart" [size]="14" /> Orders
+            </p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{{ orders().length }}</p>
           </div>
           @if (auth.isAdmin) {
             <div class="card">
-              <p class="text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">Invoices</p>
-              <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ invoices().length }}</p>
+              <p class="flex items-center gap-2 text-xs uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                <app-icon name="receipt" [size]="14" /> Invoices
+              </p>
+              <p class="mt-1 text-2xl font-bold tabular-nums text-gray-900 dark:text-white">{{ invoices().length }}</p>
             </div>
           }
         </div>
@@ -86,7 +98,10 @@ import { ErpInvoice, ErpOrder, ErpProduct } from '../../../domain/models/erp.mod
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <section class="card">
             <div class="flex items-center justify-between mb-4">
-              <h2 class="font-semibold text-gray-900 dark:text-white">Low stock products</h2>
+              <h2 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
+                <app-icon name="alert-triangle" [size]="16" class="text-red-600 dark:text-red-400" />
+                Low stock products
+              </h2>
               <a routerLink="/erp/products" class="text-sm text-primary dark:text-accent hover:underline">View all</a>
             </div>
             @if (lowStock().length === 0) {
@@ -107,7 +122,10 @@ import { ErpInvoice, ErpOrder, ErpProduct } from '../../../domain/models/erp.mod
 
           <section class="card">
             <div class="flex items-center justify-between mb-4">
-              <h2 class="font-semibold text-gray-900 dark:text-white">Recent orders</h2>
+              <h2 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
+                <app-icon name="shopping-cart" [size]="16" />
+                Recent orders
+              </h2>
               <a routerLink="/erp/orders" class="text-sm text-primary dark:text-accent hover:underline">View all</a>
             </div>
             @if (orders().length === 0) {

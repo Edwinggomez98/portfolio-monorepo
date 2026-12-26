@@ -5,12 +5,13 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
 import { ErpProductsService } from '../../../infrastructure/services/erp-products.service';
 import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
+import { IconComponent } from '../../../../shared/components/icon/icon.component';
 import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
 
 @Component({
   selector: 'app-erp-products',
   standalone: true,
-  imports: [CommonModule, FormsModule, CentsPipe],
+  imports: [CommonModule, FormsModule, CentsPipe, IconComponent],
   template: `
     <div class="space-y-5">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -21,33 +22,44 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
           </p>
         </div>
         @if (auth.isAdmin) {
-          <button type="button" (click)="openCreate()" class="btn-primary">+ New product</button>
+          <button type="button" (click)="openCreate()" class="btn-primary">
+            <app-icon name="plus" [size]="16" />
+            New product
+          </button>
         }
       </div>
 
       @if (error()) {
         <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
-          <span>{{ error() }}</span>
-          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
+          <span class="flex items-center gap-2"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</span>
+          <button type="button" (click)="load()" class="inline-flex items-center gap-1 text-xs font-semibold underline shrink-0">
+            <app-icon name="refresh" [size]="14" /> Retry
+          </button>
         </div>
       }
 
       @if (success()) {
-        <div class="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 px-4 py-3 text-sm text-green-700 dark:text-green-400">
-          {{ success() }}
+        <div class="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 px-4 py-3 text-sm text-green-700 dark:text-green-400 flex items-center gap-2">
+          <app-icon name="check-circle" [size]="16" />
+          <span>{{ success() }}</span>
         </div>
       }
 
       <!-- Búsqueda y paginación -->
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <input
-          type="search"
-          [ngModel]="search()"
-          (ngModelChange)="onSearch($event)"
-          name="search"
-          class="input-field sm:max-w-sm"
-          placeholder="Search by SKU or name…"
-        />
+        <div class="relative flex-1 sm:flex-none sm:w-full sm:max-w-sm">
+          <app-icon name="search" [size]="16"
+                    class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            type="search"
+            [ngModel]="search()"
+            (ngModelChange)="onSearch($event)"
+            name="search"
+            aria-label="Search products by SKU or name"
+            class="input-field pl-9"
+            placeholder="Search by SKU or name…"
+          />
+        </div>
         <p class="text-xs text-gray-500 dark:text-gray-400">
           Showing {{ products().length }} of {{ total() }}
         </p>
@@ -94,7 +106,10 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
                     >
                       {{ p.stock }}
                       @if (p.stock <= p.minStock) {
-                 <span class="font-sans text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400">Low</span>
+                          <span class="font-sans inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400">
+                            <app-icon name="alert-triangle" [size]="11" />
+                            Low
+                          </span>
                       }
                     </span>
                   </td>
@@ -125,8 +140,11 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
             (click)="changePage(-1)"
             [disabled]="page() === 0 || loading()"
             class="btn-outline text-xs px-3 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-          >← Prev</button>
-          <span class="text-gray-500 dark:text-gray-400">
+          >
+            <app-icon name="chevron-left" [size]="14" />
+            Prev
+          </button>
+          <span class="text-gray-500 dark:text-gray-400 tabular">
             Page {{ page() + 1 }} of {{ totalPages() }}
           </span>
           <button
@@ -134,7 +152,10 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
             (click)="changePage(1)"
             [disabled]="page() >= totalPages() - 1 || loading()"
             class="btn-outline text-xs px-3 py-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
-          >Next →</button>
+          >
+            Next
+            <app-icon name="chevron-right" [size]="14" />
+          </button>
         </div>
       }
     </div>
@@ -263,8 +284,15 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
       <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
         <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl">
           <div class="flex items-center justify-between mb-4">
-            <h2 class="text-lg font-bold text-gray-900 dark:text-white">Inventory moves</h2>
-            <button type="button" (click)="movesOpen.set(false)" class="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200">✕</button>
+            <h2 class="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-white">
+              <app-icon name="history" [size]="18" />
+              Inventory moves
+            </h2>
+            <button type="button" (click)="movesOpen.set(false)"
+                    class="inline-flex h-11 w-11 -mr-2 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-darkbg-surface dark:hover:text-gray-200"
+                    aria-label="Close inventory moves">
+              <app-icon name="x" [size]="18" />
+            </button>
           </div>
           @if (movesLoading()) {
             <div class="space-y-3 py-2" role="status" aria-busy="true" aria-label="Loading inventory moves">

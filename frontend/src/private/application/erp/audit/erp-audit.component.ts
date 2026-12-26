@@ -3,11 +3,12 @@ import { CommonModule } from '@angular/common';
 import { forkJoin } from 'rxjs';
 import { AuditRow, ErpAdminService } from '../../../infrastructure/services/erp-admin.service';
 import { ErpJobRun } from '../../../domain/models/erp.model';
+import { IconComponent } from '../../../../shared/components/icon/icon.component';
 
 @Component({
   selector: 'app-erp-audit',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, IconComponent],
   template: `
     <div class="space-y-5">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -18,14 +19,17 @@ import { ErpJobRun } from '../../../domain/models/erp.model';
           </p>
         </div>
         <button type="button" (click)="runReset()" [disabled]="resetting()" class="btn-outline">
+          <app-icon name="refresh" [size]="14" [ngClass]="resetting() ? 'animate-spin' : ''" />
           {{ resetting() ? 'Resetting…' : 'Run demo reset' }}
         </button>
       </div>
 
       @if (error()) {
         <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
-          <span>{{ error() }}</span>
-          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
+          <span class="flex items-center gap-2"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</span>
+          <button type="button" (click)="load()" class="inline-flex items-center gap-1 text-xs font-semibold underline shrink-0">
+            <app-icon name="refresh" [size]="14" /> Retry
+          </button>
         </div>
       }
 
@@ -78,7 +82,10 @@ import { ErpJobRun } from '../../../domain/models/erp.model';
 
       <section class="card p-0 overflow-x-auto">
         <div class="px-4 py-4 border-b border-gray-100 dark:border-gray-800">
-          <h2 class="font-semibold text-gray-900 dark:text-white">Reset job history</h2>
+          <h2 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white">
+            <app-icon name="clock" [size]="16" />
+            Reset job history
+          </h2>
           <p class="text-xs text-gray-500 dark:text-gray-400">
             Weekly cron reset executions recorded in <span class="font-mono">erp_job_runs</span>.
           </p>
@@ -113,13 +120,20 @@ import { ErpJobRun } from '../../../domain/models/erp.model';
                   <td class="px-4 py-3 text-xs whitespace-nowrap">{{ run.finishedAt ?? '—' }}</td>
                   <td class="px-4 py-3 text-xs">
                     <span
-                      class="font-semibold px-2 py-0.5 rounded-full"
+                      class="inline-flex items-center gap-1 font-semibold px-2 py-0.5 rounded-full"
                       [ngClass]="{
           'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400': run.status === 'SUCCESS',
           'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': run.status === 'FAILED',
           'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400': run.status === 'RUNNING'
                       }"
-                    >{{ run.status }}</span>
+                    >
+                      @switch (run.status) {
+                        @case ('SUCCESS') { <app-icon name="check-circle" [size]="12" /> }
+                        @case ('FAILED') { <app-icon name="alert-triangle" [size]="12" /> }
+                        @default { <app-icon name="clock" [size]="12" /> }
+                      }
+                      {{ run.status }}
+                    </span>
                   </td>
                   <td class="px-4 py-3 text-xs text-red-600 dark:text-red-400 max-w-xs truncate">{{ run.error ?? '—' }}</td>
                 </tr>

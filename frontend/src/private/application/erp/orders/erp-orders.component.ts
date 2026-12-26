@@ -6,6 +6,7 @@ import { ErpOrdersService } from '../../../infrastructure/services/erp-orders.se
 import { ErpProductsService } from '../../../infrastructure/services/erp-products.service';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
 import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
+import { IconComponent } from '../../../../shared/components/icon/icon.component';
 import { ErpOrder, ErpProduct } from '../../../domain/models/erp.model';
 
 interface DraftLine {
@@ -16,7 +17,7 @@ interface DraftLine {
 @Component({
   selector: 'app-erp-orders',
   standalone: true,
-  imports: [CommonModule, FormsModule, CentsPipe],
+  imports: [CommonModule, FormsModule, CentsPipe, IconComponent],
   template: `
     <div class="space-y-5">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -26,13 +27,18 @@ interface DraftLine {
             Creating an order reserves stock atomically. Status flow: PENDING → PAID → SHIPPED.
           </p>
         </div>
-        <button type="button" (click)="openCreate()" class="btn-primary">+ New order</button>
+        <button type="button" (click)="openCreate()" class="btn-primary">
+          <app-icon name="plus" [size]="16" />
+          New order
+        </button>
       </div>
 
       @if (error()) {
         <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
-          <span>{{ error() }}</span>
-          <button type="button" (click)="load()" class="text-xs font-semibold underline shrink-0">Retry</button>
+          <span class="flex items-center gap-2"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</span>
+          <button type="button" (click)="load()" class="inline-flex items-center gap-1 text-xs font-semibold underline shrink-0">
+            <app-icon name="refresh" [size]="14" /> Retry
+          </button>
         </div>
       }
 
@@ -97,7 +103,10 @@ interface DraftLine {
     @if (createOpen()) {
       <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
         <div class="w-full max-w-2xl rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-          <h2 class="text-lg font-bold text-gray-900 dark:text-white mb-4">New order</h2>
+          <h2 class="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-white mb-4">
+            <app-icon name="shopping-cart" [size]="18" />
+            New order
+          </h2>
           <form (ngSubmit)="create()" class="space-y-4">
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Customer name</label>
@@ -108,7 +117,10 @@ interface DraftLine {
               <div class="flex items-center justify-between">
                 <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Lines</label>
                 @if (!productsLoading()) {
-                  <button type="button" (click)="addLine()" class="text-xs text-primary dark:text-accent hover:underline">+ Add line</button>
+                  <button type="button" (click)="addLine()" class="inline-flex items-center gap-1 text-xs font-medium text-primary dark:text-accent hover:underline">
+                    <app-icon name="plus" [size]="14" />
+                    Add line
+                  </button>
                 }
               </div>
               @if (productsLoading()) {
@@ -140,7 +152,11 @@ interface DraftLine {
                name="qty-{{ $index }}"
                class="input-field w-24"
                     />
-                    <button type="button" (click)="removeLine($index)" class="text-red-500 hover:text-red-700 text-sm px-1">✕</button>
+                    <button type="button" (click)="removeLine($index)"
+                            class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+                            [attr.aria-label]="'Remove line ' + ($index + 1)">
+                      <app-icon name="x" [size]="16" />
+                    </button>
                   </div>
                 }
                 <p class="text-right text-sm text-gray-600 dark:text-gray-300">
@@ -163,8 +179,15 @@ interface DraftLine {
       <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
         <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl">
           <div class="flex items-center justify-between mb-3">
-            <h2 class="text-lg font-bold text-gray-900 dark:text-white">Order #{{ detail()!.id }}</h2>
-            <button type="button" (click)="detail.set(null)" class="text-gray-500 hover:text-gray-700">✕</button>
+            <h2 class="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-white">
+              <app-icon name="shopping-cart" [size]="18" />
+              Order #{{ detail()!.id }}
+            </h2>
+            <button type="button" (click)="detail.set(null)"
+                    class="inline-flex h-11 w-11 -mr-2 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-darkbg-surface dark:hover:text-gray-200"
+                    aria-label="Close order detail">
+              <app-icon name="x" [size]="18" />
+            </button>
           </div>
           <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">{{ detail()!.customerName }}</p>
           @if (detailLoading()) {

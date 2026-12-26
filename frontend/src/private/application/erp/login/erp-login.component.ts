@@ -6,6 +6,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Subscription, timer } from 'rxjs';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
 import { ThemeService } from '../../../../shared/services/theme.service';
+import { IconComponent } from '../../../../shared/components/icon/icon.component';
 import { environment } from '../../../../environments/environment';
 
 /**
@@ -27,21 +28,24 @@ const WARMUP_MESSAGES = [
 @Component({
   selector: 'app-erp-login',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule, RouterLink, IconComponent],
   template: `
     <div class="relative min-h-screen flex items-center justify-center bg-gray-50 dark:bg-darkbg px-4 py-12 transition-colors duration-300">
       <button
         type="button"
+        role="switch"
         (click)="theme.toggle()"
+        [attr.aria-checked]="theme.isDark()"
         [attr.aria-label]="theme.isDark() ? 'Switch to light mode' : 'Switch to dark mode'"
-        class="absolute top-4 right-4 text-xs px-2 py-1 rounded-lg border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-darkbg-surface transition-colors"
+        class="absolute top-4 right-4 inline-flex items-center gap-1.5 text-xs px-2 py-1.5 rounded-lg border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-darkbg-surface transition-colors"
       >
+        <app-icon [name]="theme.isDark() ? 'sun' : 'moon'" [size]="14" />
         {{ theme.isDark() ? 'Light' : 'Dark' }}
       </button>
       <div class="w-full max-w-md">
         <div class="text-center mb-8">
-          <span class="text-2xl font-black text-primary dark:text-accent">
-            ERP<span class="text-gray-900 dark:text-white">.Demo</span>
+          <span class="text-2xl font-semibold tracking-tight text-gray-900 dark:text-white">
+            ERP<span class="text-gray-400 dark:text-gray-500">.Demo</span>
           </span>
           <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">
             Demonstration ERP — sign in to explore inventory, sales and invoicing.
@@ -95,8 +99,9 @@ const WARMUP_MESSAGES = [
             <button
               type="submit"
               [disabled]="loading() || !f.form.valid"
-              class="btn-primary w-full justify-center disabled:opacity-50 disabled:cursor-not-allowed"
+              class="btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"
             >
+              <app-icon [name]="loading() ? 'refresh' : 'logout'" [size]="16" [ngClass]="loading() ? 'animate-spin' : ''" />
               {{ loading() ? 'Signing in…' : 'Sign in' }}
             </button>
           </form>
@@ -137,8 +142,11 @@ const WARMUP_MESSAGES = [
         </div>
         }
 
-        <p class="mt-6 text-center text-xs text-gray-400 dark:text-gray-600">
-          <a routerLink="/" class="hover:underline">← Back to portfolio</a>
+        <p class="mt-6 text-center text-xs text-gray-500 dark:text-gray-400">
+          <a routerLink="/" class="inline-flex items-center gap-1.5 hover:underline">
+            <app-icon name="arrow-left" [size]="14" />
+            Back to portfolio
+          </a>
         </p>
       </div>
     </div>
