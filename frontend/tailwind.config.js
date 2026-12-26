@@ -8,6 +8,9 @@ module.exports = {
     extend: {
       colors: {
         // Modo Claro
+        // Tokens de marca únicos para claro y oscuro.
+        // `crimson` se mantiene como alias heredado para no romper clases existentes,
+        // pero apunta al mismo acento (no se usa como color de marca en secciones).
         primary: {
           DEFAULT: '#2563EB', // Azul
           light: '#3B82F6',
@@ -18,16 +21,16 @@ module.exports = {
           light: '#22D3EE',
           dark: '#0891B2',
         },
-        // Modo Oscuro
         crimson: {
-          DEFAULT: '#DC143C',
-          light: '#FF1744',
-          dark: '#B71C1C',
+          DEFAULT: '#2563EB',
+          light: '#3B82F6',
+          dark: '#1D4ED8',
         },
+        surface: '#F8FAFC', // Fondo alterno de sección en modo claro
         darkbg: {
-          DEFAULT: '#111827',
-          card: '#1F2937',
-          surface: '#374151',
+          DEFAULT: '#0B1120',
+          card: '#111827',
+          surface: '#1F2937',
         },
       },
       fontFamily: {

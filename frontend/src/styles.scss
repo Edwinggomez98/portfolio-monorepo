@@ -28,54 +28,94 @@
   html, body {
     height: 100%;
     font-family: 'Inter', system-ui, sans-serif;
+    font-feature-settings: 'cv11', 'ss01';
   }
 
   body {
-    @apply bg-white text-gray-900 transition-colors duration-300;
+    @apply bg-surface text-gray-900 transition-colors duration-300 antialiased;
   }
 
   html.dark body {
     @apply bg-darkbg text-gray-100;
   }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.primary.DEFAULT');
+    outline-offset: 2px;
+  }
+
+  html.dark :focus-visible {
+    outline-color: theme('colors.accent.DEFAULT');
+  }
 }
 
 @layer components {
+  /* Botón primario único: sin sombra ni translate, el color y el focus hacen el trabajo. */
   .btn-primary {
-    @apply inline-flex items-center gap-2 px-5 py-2.5 rounded-lg font-semibold text-sm
-           bg-primary text-white hover:bg-primary-dark transition-all duration-200
-           dark:bg-crimson dark:hover:bg-crimson-dark shadow-md hover:shadow-lg;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg
+           text-sm font-semibold leading-none
+           bg-primary text-white hover:bg-primary-dark
+           dark:bg-accent dark:text-gray-900 dark:hover:bg-accent-light
+           transition-colors duration-200;
   }
 
   .btn-outline {
-    @apply inline-flex items-center gap-2 px-5 py-2.5 rounded-lg font-semibold text-sm
-           border-2 border-primary text-primary hover:bg-primary hover:text-white transition-all duration-200
-           dark:border-crimson dark:text-crimson dark:hover:bg-crimson dark:hover:text-white;
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg
+           text-sm font-semibold leading-none
+           border border-gray-300 text-gray-700 hover:border-gray-900 hover:text-gray-900
+           dark:border-gray-600 dark:text-gray-200 dark:hover:border-white dark:hover:text-white
+           transition-colors duration-200;
+  }
+
+  .btn-link {
+    @apply inline-flex items-center gap-1.5 text-sm font-medium text-primary
+           hover:text-primary-dark dark:text-accent dark:hover:text-accent-light
+           underline-offset-4 hover:underline transition-colors duration-200;
   }
 
   .section-title {
-    @apply text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-2;
+    @apply text-3xl md:text-4xl font-semibold tracking-tight text-gray-900 dark:text-white mb-2;
   }
 
-  .section-subtitle {
-    @apply text-accent dark:text-crimson font-semibold text-sm uppercase tracking-widest mb-4;
+  /* Eyebrow de sección: deja de ser acento de color; el color se reserva para acciones. */
+  .eyebrow {
+    @apply text-xs font-medium uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400 mb-3;
   }
 
+  /* Superficie base: borde + sombra mínima. Sin hover que salte. */
   .card {
-    @apply bg-white dark:bg-darkbg-card rounded-2xl shadow-md hover:shadow-xl transition-shadow duration-300 p-6;
+    @apply bg-white dark:bg-darkbg-card rounded-xl border border-gray-200 dark:border-gray-800 p-6;
+  }
+
+  /* Para superficies emergentes (modales) se sube un nivel de sombra, no de radio. */
+  .card-elevated {
+    @apply bg-white dark:bg-darkbg-card rounded-xl border border-gray-200 dark:border-gray-800 shadow-lg;
   }
 
   .input-field {
     @apply w-full rounded-lg px-3 py-2 text-sm
            bg-white dark:bg-darkbg-surface
-           border border-gray-200 dark:border-gray-600
+           border border-gray-300 dark:border-gray-600
            text-gray-900 dark:text-white
            placeholder-gray-400 dark:placeholder-gray-500
-           focus:outline-none focus:ring-2 focus:ring-primary dark:focus:ring-accent focus:border-transparent
+           focus:outline-none focus:border-primary dark:focus:border-accent
+           focus:ring-2 focus:ring-primary/30 dark:focus:ring-accent/30
            transition-colors duration-200;
   }
 
   select.input-field {
     @apply cursor-pointer;
+  }
+
+  /* Etiqueta neutra reutilizable: reemplaza los chips multicolor. */
+  .tag {
+    @apply inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium
+           bg-gray-100 text-gray-600 dark:bg-darkbg-surface dark:text-gray-300;
+  }
+
+  /* Números que deben alinearse en columnas. */
+  .tabular {
+    @apply tabular-nums;
   }
 
   /* Placeholder de carga para vistas que esperan al backend (p. ej. cold start). */

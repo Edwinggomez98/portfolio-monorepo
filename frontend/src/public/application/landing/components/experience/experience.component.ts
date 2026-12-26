@@ -77,12 +77,6 @@ export class ExperienceComponent {
     },
   ];
 
-  readonly typeColors: Record<string, string> = {
-    fullstack: 'bg-primary/10 text-primary dark:bg-accent/10 dark:text-accent',
-    frontend:  'bg-cyan-100 text-cyan-700 dark:bg-cyan-900/20 dark:text-cyan-400',
-    infra:     'bg-purple-100 text-purple-700 dark:bg-purple-900/20 dark:text-purple-400',
-  };
-
   readonly typeLabels: Record<string, string> = {
     fullstack: 'Full Stack',
     frontend:  'Frontend',

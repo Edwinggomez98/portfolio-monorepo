@@ -3,9 +3,6 @@ import { CommonModule } from '@angular/common';
 
 export interface SkillCategory {
   title: string;
-  icon: string;
-  color: string;
-  darkColor: string;
   skills: { name: string; level: number }[];
 }
 
@@ -19,9 +16,6 @@ export class SkillsComponent {
   readonly categories: SkillCategory[] = [
     {
       title: 'Core Development',
-      icon: '💻',
-      color: 'bg-blue-50 border-blue-200',
-      darkColor: 'dark:bg-blue-900/10 dark:border-blue-800',
       skills: [
         { name: 'Angular (v12–19)', level: 92 },
         { name: 'TypeScript', level: 90 },
@@ -34,9 +28,6 @@ export class SkillsComponent {
     },
     {
       title: 'Mobile & Devices',
-      icon: '📱',
-      color: 'bg-emerald-50 border-emerald-200',
-      darkColor: 'dark:bg-emerald-900/10 dark:border-emerald-800',
       skills: [
         { name: 'Responsive Design', level: 95 },
         { name: 'PWA', level: 78 },
@@ -46,9 +37,6 @@ export class SkillsComponent {
     },
     {
       title: 'Software & Architecture',
-      icon: '🏗️',
-      color: 'bg-purple-50 border-purple-200',
-      darkColor: 'dark:bg-purple-900/10 dark:border-purple-800',
       skills: [
         { name: 'Clean Architecture', level: 80 },
         { name: 'Microservices', level: 78 },
@@ -59,9 +47,6 @@ export class SkillsComponent {
     },
     {
       title: 'Hardware & Systems',
-      icon: '⚙️',
-      color: 'bg-orange-50 border-orange-200',
-      darkColor: 'dark:bg-orange-900/10 dark:border-orange-800',
       skills: [
         { name: 'Git / GitFlow', level: 92 },
         { name: 'Linux / Ubuntu Server', level: 78 },
@@ -80,12 +65,5 @@ export class SkillsComponent {
     if (level >= 75) return 'Advanced';
     if (level >= 60) return 'Intermediate';
     return 'Beginner';
-  }
-
-  getLevelColor(level: number): string {
-    if (level >= 90) return 'bg-primary dark:bg-accent';
-    if (level >= 75) return 'bg-accent dark:bg-primary';
-    if (level >= 60) return 'bg-yellow-400 dark:bg-yellow-500';
-    return 'bg-gray-400 dark:bg-gray-500';
   }
 }
