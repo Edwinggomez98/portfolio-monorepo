@@ -33,6 +33,13 @@ const ERP_CHILDREN: Routes = [
           import('./erp/dashboard/erp-dashboard.component').then((m) => m.ErpDashboardComponent),
       },
       {
+        path: 'products/import',
+        loadComponent: () =>
+          import('./erp/products/erp-products-bulk-import.component').then(
+            (m) => m.ErpProductsBulkImportComponent,
+          ),
+      },
+      {
         path: 'products',
         loadComponent: () =>
           import('./erp/products/erp-products.component').then((m) => m.ErpProductsComponent),

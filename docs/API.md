@@ -116,6 +116,27 @@ Devuelve `{ id, email, role }` del token actual.
 | POST | `/:id/stock` | **admin** | Ajuste manual `IN`/`OUT` atómico con movimiento y auditoría. |
 | DELETE | `/:id` | **admin** | Archiva (soft delete); no borra físicamente. |
 
+### Importación masiva (`/api/erp/products/bulk`) — XLSX/CSV
+
+Controller propio (`erp/products/bulk`) para no colisionar con `:id` del controller de productos.
+
+| Método | Ruta | Rol | Descripción |
+|---|---|---|---|
+| GET | `/template?format=xlsx\|csv` | admin, seller | Descarga la plantilla XLSX (ZIP sin dependencias) o CSV: hoja `Products` con cabecera `SKU, NAME, DESCRIPTION, PRICE_CENTS, STOCK, MIN_STOCK, PRICE` + 2 filas de ejemplo, y hoja `Instructions`. |
+| POST | `/validate` | **admin** | Valida el lote SIN escribir: mismas reglas que `CreateProductDto`, duplicados dentro del archivo y SKU ya existentes en catálogo. Devuelve conteos, `fileErrors` y `rows[]` con `valid`, `errors[]` y `link` (hoja/columna/fila original). `200`. |
+| POST | `/` | **admin** | Sube el lote: guarda `erp_import_jobs` + `erp_import_job_rows` y encola el job (BullMQ o cola en memoria). Responde `202 { jobId, status, totalRows }`. Acepta `mode: 'all_or_nothing' \| 'valid_only'` (default `all_or_nothing`) y `fileName`. |
+| GET | `/jobs?limit=1..100` | admin (todos), seller (propios) | Historial de jobs de importación. |
+| GET | `/jobs/:id` | admin o creador del job | Estado y progreso: `status` (`PENDING\|RUNNING\|DONE\|DONE_WITH_ERRORS\|FAILED`), `totalRows`, `processedRows`, `insertedRows`, `skippedRows`, `invalidRows`, `errors[]` (máx. 100 filas), `error`. |
+
+Reglas de la importación:
+
+- **Límite**: `ERP.md` → 100.000 filas por archivo (`PRODUCT_BULK_MAX_ROWS`), y body JSON `BODY_LIMIT` (default `40mb`). 60.000 filas ≈ 6–12 MB.
+- **Validación local primero** (frontend, en el navegador): parseo XLSX/CSV con `DecompressionStream`/DOMParser nativos; el usuario ve errores por fila antes de subir y puede descargar un CSV con los errores. El backend re-valida siempre.
+- **Existente = skipped**: nunca se sobrescriben SKU existentes (incluidos archivados).
+- **Inserción en chunks** de `ERP_IMPORT_CHUNK_SIZE` (default 500, máx. 1000): un INSERT multi-fila de productos + un INSERT multi-fila de movimientos `IN` por chunk, en una transacción (con `SET LOCAL statement_timeout` ampliado por `ERP_IMPORT_TXN_TIMEOUT_MS`, default 300 s).
+- **Idempotencia**: re-ejecutar el job no duplica (SKU insertados pasan a `skipped`).
+- **Auditoría**: al terminar se registra `PRODUCT_BULK_IMPORT` (vía outbox) con `jobId`, `fileName`, `mode`, `totalRows`, `inserted`, `skipped`, `invalid`.
+
 ### Crear producto
 
 ```bash
@@ -327,6 +348,7 @@ Guardrails:
 | `/erp/login` | Público | Login + credenciales demo si `DEMO_MODE=true`. |
 | `/erp` | Autenticado | Dashboard con KPIs y stock bajo. |
 | `/erp/products` | Autenticado (mutaciones admin) | Listado, crear/editar/archivar, ajustes IN/OUT, movimientos. |
+| `/erp/products/import` | Admin | Importación masiva XLSX/CSV: descarga de plantilla, validación local + contra catálogo, subida como job asíncrono con progreso. |
 | `/erp/orders` | Autenticado (transiciones admin) | Crear pedido, detalle y cambios de estado. |
 | `/erp/invoices` | Admin (backend) | Listado y detalle de facturas. |
 | `/erp/invoices/:id/print` | Admin (backend) | Factura imprimible + descarga PDF (`jsPDF`). |

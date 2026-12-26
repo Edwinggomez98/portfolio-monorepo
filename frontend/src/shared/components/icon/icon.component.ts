@@ -29,7 +29,8 @@ export type IconName =
   | 'user'         // usuario / cliente
   | 'package-check'// stock / inventario
   | 'printer'      // imprimir
-  | 'download'     // descargar PDF
+  | 'download'     // descargar PDF / plantilla
+  | 'upload'       // subir archivo / importación masiva
   | 'alert-triangle' // error / stock bajo
   | 'check-circle'   // éxito
   | 'clock'          // ejecución / estado
@@ -140,6 +141,11 @@ export type IconName =
         @case ('download') {
           <path d="M12 3v12" />
           <path d="m7 10 5 5 5-5" />
+          <path d="M4 21h16" />
+        }
+        @case ('upload') {
+          <path d="M12 15V3" />
+          <path d="m7 8 5-5 5 5" />
           <path d="M4 21h16" />
         }
         @case ('alert-triangle') {

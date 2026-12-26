@@ -28,7 +28,7 @@ Qué debe demostrar al reclutador:
 |---|---|
 | Autenticación | Login con email/usuario y contraseña. Sesión con JWT o cookie httpOnly. |
 | Roles (RBAC) | Al menos dos roles: `admin` y `vendedor`. El vendedor no ve finanzas ni auditoría. |
-| Productos / Inventario | CRUD con SKU, nombre, precio, stock actual. Registro de movimientos IN/OUT. Ajustes manuales IN/OUT auditados (solo admin). |
+| Productos / Inventario | CRUD con SKU, nombre, precio, stock actual. Registro de movimientos IN/OUT. Ajustes manuales IN/OUT auditados (solo admin). Importación masiva XLSX/CSV (plantilla, validación local, job en cola). Ver §15. |
 | Ventas | Crear pedido → descuenta stock atómicamente → estados (Pendiente → Pagado → Enviado). |
 | Facturación | Factura imprimible con numeración consecutiva y cálculo de impuestos (HTML print + PDF con `jsPDF`). |
 | Cronjob semanal | Reset de datos de demo a un estado semilla. |
@@ -67,6 +67,8 @@ Elige uno y justifícalo en el README. Sugerencia (adaptada al stack actual del 
 ```text
 users            (id, email, password_hash, role, created_at)
 products         (id, sku UNIQUE, name, price_cents, stock, created_at, updated_at)
+import_jobs      (id, status, mode, file_name, total_rows, processed_rows, inserted_rows, skipped_rows, invalid_rows, errors_json, created_by, error, started_at, finished_at)
+import_job_rows  (id, job_id, idx, sku, name, description, price_cents, stock, min_stock, link)
 inventory_moves  (id, product_id, type IN|OUT, qty, reason, ref_order_id, created_at)
 orders           (id, customer_name, status, total_cents, created_at)
 order_items      (id, order_id, product_id, qty, unit_price_cents, line_total_cents)
@@ -82,7 +84,7 @@ audit_log        (id, user_id, action, entity, entity_id, payload_json, created_
 - `inventory_moves` es un libro mayor inmutable. Nunca hagas `UPDATE` sobre movimientos; solo `INSERT`. El stock actual se puede derivar o mantener en `products.stock` con reconciliación.
 - `audit_log` registra quién hizo qué. Barato de implementar, muy visible en entrevistas.
 - Doble autenticación: `ApiKeyGuard` global para la API pública del portfolio; `/api/erp/*` está exento de `X-API-Key` y usa `ErpAuthGuard` con JWT propio firmado con `ERP_JWT_SECRET` + `@Roles('admin')`. El token del ERP no abre rutas de la API pública ni viceversa.
-- La creación de producto y los ajustes manuales de stock registran movimientos con `created_by` igual al usuario autenticado (nunca 0), y el stock inicial se crea en la misma transacción que el producto.
+- La creación de producto y los ajustes manuales de stock registran movimientos con `created_by` igual al usuario autenticado (nunca 0), y el stock inicial se crea en la misma transacción que el producto. La importación masiva aplica la misma regla por producto (ver §15).
 - La emisión de factura al pasar `PENDING → PAID` ocurre en la misma transacción y con la fila del pedido bloqueada (`FOR UPDATE`): nunca queda un pedido `PAID` sin factura ni una factura sin transición.
 - La anulación `PENDING → CANCELLED` repone el stock y deja movimientos `IN` trazables en la misma transacción.
 
@@ -212,7 +214,7 @@ Domingo 03:00 → ejecutar script reset-demo
 - **Scheduler de la plataforma:** Railway Cron / Vercel Cron / Fly Machines.
 - **Implementación actual:** `ErpResetService` ejecuta `TRUNCATE` tabla por tabla con `RESTART IDENTITY CASCADE` (reutilizable en PostgreSQL y pg-mem), reinicia `erp_invoice_number_seq`, toma `pg_try_advisory_xact_lock` (conflicto → `409`) y registra cada ejecución en `erp_job_runs`. El entrypoint `src/jobs/reset-demo.job.ts` y `scripts/reset-demo.ts` reutilizan el mismo servicio y aplican los guardrails antes de inicializar Nest/DB. El seed descuenta el stock del pedido de ejemplo y registra su movimiento `OUT` para que el libro mayor sea coherente. La UI de auditoría (admin) muestra `erp_job_runs` y permite lanzar el reset manual.
 - **Backup lógico:** `src/jobs/backup-demo.ts` ejecuta `pg_dump --format=custom` antes del reset cuando `ERP_BACKUP_ENABLED=true` (directorio `ERP_BACKUP_DIR`, por defecto `backend/backups/`). Si el backup falla, el reset se aborta. El cron de `backend/scripts/reset-demo.cron` ya lo activa y apunta a `/var/backups/erp`. Restauración: `pg_restore --clean --if-exists --dbname <url> <archivo>.dump`.
-- **Verificación:** `npm run verify:erp` corre 69 checks contra pg-mem, incluidos idempotencia del reset (dos seguidas), idempotencia HTTP (`Idempotency-Key`), guardrails del servicio y del job compilado (`NODE_ENV=production` y `ALLOW_RESET!=true`).
+- **Verificación:** `npm run verify:erp` corre 90 checks contra pg-mem, incluidos idempotencia del reset (dos seguidas), idempotencia HTTP (`Idempotency-Key`), guardrails del servicio y del job compilado (`NODE_ENV=production` y `ALLOW_RESET!=true`) y los 21 checks de importación masiva (§15).
 
 ### Guardrails obligatorios
 
@@ -359,7 +361,129 @@ Estas son las preguntas que este diseño te permite responder con seguridad. Esc
 
 ---
 
-Última actualización: 2026-12-24
+## 15. Importación masiva de productos (XLSX/CSV)
+
+> Decisión añadida el 2026-12-26 al preguntarse por subir ~60.000 productos.
+
+### Respuesta corta
+
+Antes de este cambio el ERP solo permitía crear productos de uno en uno
+(`POST /api/erp/products`); no existía bulk. Ahora sí, mediante un apartado
+dedicado con: plantilla XLSX, validación local en el navegador, re-validación en
+servidor, subida sin bloquear el request y procesamiento por lotes en la cola.
+
+### Flujo de usuario (`/erp/products/import`, solo admin)
+
+1. **Descargar plantilla**: `GET /api/erp/products/bulk/template` devuelve un
+   XLSX (`Products` + `Instructions`). Cabecera: `SKU, NAME, DESCRIPTION,
+   PRICE_CENTS, STOCK, MIN_STOCK, PRICE`. Hay 2 filas de ejemplo. También hay
+   `?format=csv`.
+2. **Elegir archivo (.xlsx/.csv)**: el navegador lo lee y valida **localmente**
+   (mismas reglas que el servidor): cabecera, filas, duplicados dentro del
+   archivo. Muestra conteos, una tabla de errores por fila (con `descargar
+   reporte CSV`) y una vista previa de las filas válidas.
+3. **Check against catalog** (opcional): `POST /api/erp/products/bulk/validate`
+   re-valida en servidor y añade los SKU que ya existen en catálogo. No escribe
+   nada.
+4. **Elegir modo**:
+   - `all_or_nothing` (default): si una fila es inválida, no se importa nada.
+   - `valid_only`: se importan las filas válidas; las inválidas se reportan.
+5. **Start import**: `POST /api/erp/products/bulk` → `202 { jobId }`.
+6. **Seguimiento**: polling `GET /api/erp/products/bulk/jobs/:id` con barra de
+   progreso (`processedRows / totalRows`), conteos (`inserted/skipped/invalid`)
+   y errores devueltos por el servidor.
+
+### Columnas y reglas
+
+| Columna | Obligatoria | Regla |
+|---|---|---|
+| `SKU` | Sí | 1–40 chars, `^[A-Z0-9][A-Z0-9._-]*$`, se normaliza a MAYÚSCULAS. Único en archivo y catálogo. |
+| `NAME` | Sí | 1–200 chars. |
+| `DESCRIPTION` | No | ≤ 2000 chars. |
+| `PRICE_CENTS` | Sí\* | Entero ≥ 0 (centavos). \*O usar `PRICE`. |
+| `PRICE` | No | Decimal (`1250.00`); si `PRICE_CENTS` está vacío se convierte a centavos (`round(PRICE × 100)`). |
+| `STOCK` | Sí | Entero ≥ 0. Genera movimiento `IN` inicial con el usuario autenticado. |
+| `MIN_STOCK` | No | Entero ≥ 0, default 0. |
+
+- Las columnas pueden reordenarse y se aceptan alias habituales (`CODIGO`,
+  `NOMBRE`, `PRECIO`, `EXISTENCIAS`…). Las obligatorias: `SKU`, `NAME`,
+  `STOCK` y precio (`PRICE_CENTS` o `PRICE`).
+- **Existente = skipped**: nunca se sobrescriben SKU que ya existen (incluidos
+  archivados). Reimportar el mismo archivo no duplica ni falla: los ya
+  insertados pasan a `skipped` (idempotente).
+- Sin tabla temporal: no se usa `CREATE TEMP TABLE` con `COPY` para mantener
+  portabilidad con `pg-mem` (verify). El lote se persiste en
+  `erp_import_job_rows` y se inserta por chunks (§ Rendimiento).
+
+### Arquitectura (misma separación hexagonal)
+
+- **Dominio/puerto**: `application/use-cases/catalog/product-bulk.validator.ts`
+  (validación pura, sin Nest/TypeORM) y
+  `application/ports/output/product-import-repository.port.ts`.
+- **Caso de uso**: `ProductsUseCase.validateBulk` (valida reglas + duplicados +
+  SKU existentes vía `ProductRepository.findExistingSkus`) y `bulkCreate`.
+- **Adaptador de salida**: `TypeOrmProductImportRepository` (transacción única
+  con chunks de `ERP_IMPORT_CHUNK_SIZE`, default 500, máx. 1000; `SET LOCAL
+  statement_timeout` ampliado con `ERP_IMPORT_TXN_TIMEOUT_MS`, default 300 s;
+  INSERT multi-fila con `RETURNING id, stock` + INSERT multi-fila de movimientos
+  `IN`; ante un unique violation por carrera se reintenta fila a fila y los
+  conflictos se cuentan `skipped`).
+- **Orquestación**: `ErpProductsBulkService` + `ErpProductsBulkController`
+  (`erp/products/bulk`, ruta propia para no chocar con `:id`). El job se
+  registra en `erp_import_jobs` en la misma transacción que las filas, luego se
+  encola `erp.products.bulk_import` con `jobId = import-<id>` (idempotente).
+  Worker: re-valida el lote, inserta por chunks, actualiza progreso y registra
+  auditoría `PRODUCT_BULK_IMPORT` (vía outbox).
+- **Cola**: BullMQ si `REDIS_URL`; si no (dev/tests) la cola en memoria procesa
+  síncronamente y el job queda `DONE` antes de responder `202`; el frontend
+  hace polling igual.
+- **Plantilla XLSX**: `erp-products-bulk.utils.ts` genera un ZIP `stored` + XML
+  OOXML mínimo a mano (sin `exceljs` ni dependencias nuevas).
+- **Frontend**: `erp-products-bulk-import.component.ts` +
+  `bulk-import.validation.ts` (copia deliberada de las reglas para validar
+  local) + `xlsx-reader.ts` (lee el XLSX en el navegador con `DecompressionStream`
+  nativo + `DOMParser`; sin librerías) + `product-csv-parser.ts`.
+
+### Rendimiento y límites (60.000 filas)
+
+- Límite por archivo: `PRODUCT_BULK_MAX_ROWS = 100_000`; el frontend acepta
+  hasta 30 MB por archivo.
+- `BODY_LIMIT` (default `40mb`): Express corta en 100 KB por defecto; se
+  configura en `main.ts` con `bodyParser: false` + `app.useBodyParser`.
+- 60.000 filas ≈ 60.000 productos + 60.000 movimientos `IN`: con chunks de 500
+  son ~120 INSERTs de productos y ~120 de movimientos (+ 120 SELECT de SKU
+  existentes). Un solo `dataSource.transaction` evita 60.000 commits.
+- El request HTTP NO espera la inserción: responde `202` tras persistir el lote
+  (`erp_import_job_rows`, INSERT por lotes de 1000 filas).
+- El worker lee las filas por páginas de 1000 (`ORDER BY idx LIMIT/OFFSET`).
+
+### Env nuevas
+
+| Variable | Default | Uso |
+|---|---|---|
+| `BODY_LIMIT` | `40mb` | Límite del body JSON/urlencoded (importación). |
+| `ERP_IMPORT_CHUNK_SIZE` | `500` | Filas por INSERT batch (máx. 1000). |
+| `ERP_IMPORT_TXN_TIMEOUT_MS` | `300000` | `SET LOCAL statement_timeout` de la transacción de importación. |
+
+### Tests
+
+`npm run verify:erp` añade 21 checks de importación masiva (plantilla XLSX
+válida, CSV, RBAC, validación con y sin catálogo, duplicados, 0 filas → 400,
+`202` con jobId, worker `valid_only` y `all_or_nothing`, movimientos `IN` con
+actor, historial de jobs y auditoría `PRODUCT_BULK_IMPORT`). Total: **90
+checks**.
+
+### Lo que queda fuera (roadmap)
+
+- Actualización/upsert de productos existentes desde el archivo (hoy existente
+  = `skipped`, por seguridad).
+- Importación de otros catálogos (clientes/proveedores).
+- Reanudar un job tras caída a mitad de chunk (hoy: BullMQ reintenta el job
+  completo y los SKU ya insertados pasan a `skipped`).
+
+---
+
+Última actualización: 2026-12-26
 Autor: Edwing Gomez
 Licencia: MIT
-Estado de verificación: `npm run verify:erp` → 69 checks OK; build backend OK; backup lógico integrado en el job de reset; pendientes solo de despliegue/GIF/video según checklist §11.
+Estado de verificación: `npm run verify:erp` → 90 checks OK; build backend OK; build frontend OK; backup lógico integrado en el job de reset; pendientes solo de despliegue/GIF/video según checklist §11.

@@ -12,17 +12,20 @@ import { ErpAuditLogEntity } from '../../adapters/output/persistence/entities/er
 import { ErpJobRunEntity } from '../../adapters/output/persistence/entities/erp-job-run.entity';
 import { ErpAuditOutboxEntity } from '../../adapters/output/persistence/entities/erp-audit-outbox.entity';
 import { ErpIdempotencyKeyEntity } from '../../adapters/output/persistence/entities/erp-idempotency-key.entity';
+import { ErpImportJobEntity } from '../../adapters/output/persistence/entities/erp-import-job.entity';
 
 import { TypeOrmUserRepository } from '../../adapters/output/persistence/repositories/erp-user.repository';
 import { TypeOrmProductRepository } from '../../adapters/output/persistence/repositories/erp-product.repository';
 import { TypeOrmInventoryMoveRepository } from '../../adapters/output/persistence/repositories/erp-inventory-move.repository';
 import { TypeOrmOrderRepository } from '../../adapters/output/persistence/repositories/erp-order.repository';
 import { TypeOrmAuditLogRepository } from '../../adapters/output/persistence/repositories/erp-audit-log.repository';
+import { TypeOrmProductImportRepository } from '../../adapters/output/persistence/repositories/erp-product-import.repository';
 import { BcryptPasswordHasher } from '../../adapters/output/security/bcrypt-hasher.adapter';
 import { JwtAccessTokenService } from '../../adapters/output/security/jwt-token.adapter';
 
 import { USER_REPOSITORY } from '../../../application/ports/output/user-repository.port';
 import { PRODUCT_REPOSITORY } from '../../../application/ports/output/product-repository.port';
+import { PRODUCT_IMPORT_REPOSITORY } from '../../../application/ports/output/product-import-repository.port';
 import { INVENTORY_MOVE_REPOSITORY } from '../../../application/ports/output/inventory-repository.port';
 import { ORDER_REPOSITORY } from '../../../application/ports/output/order-repository.port';
 import { AUDIT_LOG } from '../../../application/ports/output/audit-log.port';
@@ -37,6 +40,8 @@ import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { ErpAuthController } from './erp-auth.controller';
 import { ErpProductsController } from './erp-products.controller';
+import { ErpProductsBulkController } from './erp-products-bulk.controller';
+import { ErpProductsBulkService } from './erp-products.bulk.service';
 import { ErpOrdersController } from './erp-orders.controller';
 import { ErpInvoicesController } from './erp-invoices.controller';
 import { ErpAuditController } from './erp-audit.controller';
@@ -58,12 +63,14 @@ const ENTITIES = [
   ErpJobRunEntity,
   ErpAuditOutboxEntity,
   ErpIdempotencyKeyEntity,
+  ErpImportJobEntity,
 ];
 
 @Module({
   imports: [TypeOrmModule.forFeature(ENTITIES), JwtModule.register({}), ErpQueueModule],
   controllers: [
     ErpAuthController,
+    ErpProductsBulkController,
     ErpProductsController,
     ErpOrdersController,
     ErpInvoicesController,
@@ -74,6 +81,7 @@ const ENTITIES = [
   providers: [
     { provide: USER_REPOSITORY, useClass: TypeOrmUserRepository },
     { provide: PRODUCT_REPOSITORY, useClass: TypeOrmProductRepository },
+    { provide: PRODUCT_IMPORT_REPOSITORY, useClass: TypeOrmProductImportRepository },
     { provide: INVENTORY_MOVE_REPOSITORY, useClass: TypeOrmInventoryMoveRepository },
     { provide: ORDER_REPOSITORY, useClass: TypeOrmOrderRepository },
     { provide: AUDIT_LOG, useClass: TypeOrmAuditLogRepository },
@@ -82,6 +90,7 @@ const ENTITIES = [
     { provide: TOKEN_SERVICE, useClass: JwtAccessTokenService },
     LoginUseCase,
     ProductsUseCase,
+    ErpProductsBulkService,
     OrdersUseCase,
     ErpAuthGuard,
     ErpAuditQueueService,

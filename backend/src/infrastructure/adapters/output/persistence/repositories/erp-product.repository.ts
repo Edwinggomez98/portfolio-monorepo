@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, IsNull, Repository } from 'typeorm';
+import { DataSource, In, IsNull, Repository } from 'typeorm';
 import { ErpProductEntity } from '../entities/erp-product.entity';
 import { ErpInventoryMoveEntity } from '../entities/erp-inventory-move.entity';
 import {
@@ -95,6 +95,25 @@ export class TypeOrmProductRepository implements ProductRepository {
   async findBySku(sku: string): Promise<Product | null> {
     const row = await this.repo.findOneBy({ sku });
     return row ? this.toDomain(row) : null;
+  }
+
+  /**
+   * SKU existentes de la lista (incluye archivados: el SKU es UNIQUE en la
+   * base y la importación nunca reactiva/sobrescribe productos existentes).
+   * Consulta por lotes para no superar el límite de parámetros de Postgres.
+   */
+  async findExistingSkus(skus: string[]): Promise<string[]> {
+    const unique = [...new Set(skus)];
+    const found: string[] = [];
+    for (let start = 0; start < unique.length; start += 1000) {
+      const chunk = unique.slice(start, start + 1000);
+      const rows = await this.repo.find({
+        where: { sku: In(chunk) },
+        select: ['sku'],
+      });
+      for (const r of rows) found.push(r.sku);
+    }
+    return found;
   }
 
   /**

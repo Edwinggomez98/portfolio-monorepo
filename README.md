@@ -40,7 +40,7 @@ DEMO_PASSWORD=j3kl12j53425o
 npm run verify:erp
 ```
 
-Compila el backend y ejecuta `scripts/verify-erp.js` contra `pg-mem` (Postgres en memoria): 69 checks de auth, RBAC, productos (listado paginado, búsqueda, summary), stock, pedidos atómicos, idempotencia HTTP (`Idempotency-Key`), outbox de auditoría, estados, facturas, auditoría, guardrails del job, rate limit y salud/redundancia.
+Compila el backend y ejecuta `scripts/verify-erp.js` contra `pg-mem` (Postgres en memoria): 90 checks de auth, RBAC, productos (listado paginado, búsqueda, summary, importación masiva XLSX/CSV), stock, pedidos atómicos, idempotencia HTTP (`Idempotency-Key`), outbox de auditoría, estados, facturas, auditoría, guardrails del job, rate limit y salud/redundancia.
 
 **Probar el reset manualmente**
 
@@ -251,7 +251,7 @@ npm run backend
 | `npm run frontend`    | Solo Angular                                 |
 | `npm run backend`     | Solo NestJS en modo watch                    |
 | `npm run build:all`   | Build de producción de ambos                 |
-| `npm run verify:erp`  | Compila backend y corre 69 checks e2e del ERP con `pg-mem` |
+| `npm run verify:erp`  | Compila backend y corre 90 checks e2e del ERP con `pg-mem` |
 | `npm run erp:reset`   | Ejecuta reset + seed de la demo (requiere `.env` y guardrails) |
 | `npm run db:up`       | Levanta PostgreSQL con Docker Compose        |
 | `npm run db:down`     | Detiene los contenedores                     |

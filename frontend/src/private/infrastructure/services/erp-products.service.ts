@@ -44,6 +44,63 @@ export interface ProductSummary {
   lowStock: ErpProduct[];
 }
 
+export interface BulkRowLink {
+  sheet?: string;
+  column?: string;
+  row?: number;
+}
+
+export interface BulkImportFileError {
+  row?: number;
+  field: string;
+  message: string;
+}
+
+export interface BulkImportRow {
+  sku?: unknown;
+  name?: unknown;
+  description?: unknown;
+  priceCents?: unknown;
+  stock?: unknown;
+  minStock?: unknown;
+}
+
+export interface BulkImportJob {
+  id: number;
+  status: 'PENDING' | 'RUNNING' | 'DONE' | 'DONE_WITH_ERRORS' | 'FAILED';
+  mode: 'all_or_nothing' | 'valid_only';
+  fileName: string | null;
+  totalRows: number;
+  processedRows: number;
+  insertedRows: number;
+  skippedRows: number;
+  invalidRows: number;
+  errors: Array<{ index: number; sku: string | null; errors: Array<{ field: string; message: string }>; link?: BulkRowLink }>;
+  error: string | null;
+  createdBy: number;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface ServerRowValidation {
+  index: number;
+  sku: string | null;
+  valid: boolean;
+  errors: Array<{ field: string; message: string }>;
+  link?: BulkRowLink;
+}
+
+export interface ServerValidationResponse {
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  fileErrors: BulkImportFileError[];
+  rows: ServerRowValidation[];
+  ok: boolean;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ErpProductsService {
   private http = inject(HttpClient);
@@ -93,5 +150,54 @@ export class ErpProductsService {
 
   recentMoves(): Observable<InventoryMove[]> {
     return this.http.get<InventoryMove[]>(`${this.apiUrl}/moves`, { headers: this.auth.authHeaders() });
+  }
+
+  // ── Importación masiva (ERP.md §15) ─────────────────────────────────────
+
+  /** Descarga la plantilla XLSX (blob) desde el backend. */
+  bulkTemplate(format: 'xlsx' | 'csv' = 'xlsx'): Observable<Blob> {
+    return this.http.get(`${this.apiUrl}/bulk/template?format=${format}`, {
+      headers: this.auth.authHeaders(),
+      responseType: 'blob',
+    });
+  }
+
+  /** Valida el lote en el servidor (reglas + duplicados + SKU existentes) sin escribir. */
+  validateBulk(payload: {
+    rows: BulkImportRow[];
+    links?: Array<BulkRowLink | null>;
+    fileErrors?: BulkImportFileError[];
+  }): Observable<ServerValidationResponse> {
+    return this.http.post<ServerValidationResponse>(`${this.apiUrl}/bulk/validate`, payload, {
+      headers: this.auth.authHeaders(),
+    });
+  }
+
+  /** Encola la importación (202 Accepted). El worker procesa; hacer polling de job(). */
+  importBulk(payload: {
+    rows: BulkImportRow[];
+    links?: Array<BulkRowLink | null>;
+    fileErrors?: BulkImportFileError[];
+    fileName?: string;
+    mode?: 'all_or_nothing' | 'valid_only';
+  }): Observable<{ jobId: number; status: string; totalRows: number }> {
+    return this.http.post<{ jobId: number; status: string; totalRows: number }>(
+      `${this.apiUrl}/bulk`,
+      payload,
+      { headers: this.auth.authHeaders() },
+    );
+  }
+
+  bulkJob(id: number): Observable<BulkImportJob> {
+    return this.http.get<BulkImportJob>(`${this.apiUrl}/bulk/jobs/${id}`, {
+      headers: this.auth.authHeaders(),
+    });
+  }
+
+  bulkJobs(limit = 20): Observable<BulkImportJob[]> {
+    return this.http.get<BulkImportJob[]>(`${this.apiUrl}/bulk/jobs`, {
+      headers: this.auth.authHeaders(),
+      params: new HttpParams().set('limit', limit),
+    });
   }
 }

@@ -51,6 +51,8 @@ export interface ProductRepository {
   findSummary(): Promise<ProductSummary>;
   findById(id: number): Promise<Product | null>;
   findBySku(sku: string): Promise<Product | null>;
+  /** SKU (en mayúsculas) que ya existen en catálogo (para validación masiva). */
+  findExistingSkus?(skus: string[]): Promise<string[]>;
   /**
    * Crea el producto y, si trae stock inicial, registra el movimiento IN
    * en la misma transacción para que el libro mayor sea coherente.

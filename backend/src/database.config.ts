@@ -12,10 +12,13 @@ import { ErpAuditLogEntity } from './infrastructure/adapters/output/persistence/
 import { ErpJobRunEntity } from './infrastructure/adapters/output/persistence/entities/erp-job-run.entity';
 import { ErpAuditOutboxEntity } from './infrastructure/adapters/output/persistence/entities/erp-audit-outbox.entity';
 import { ErpIdempotencyKeyEntity } from './infrastructure/adapters/output/persistence/entities/erp-idempotency-key.entity';
+import { ErpImportJobEntity } from './infrastructure/adapters/output/persistence/entities/erp-import-job.entity';
 import { ErpInitialSchema1798761600000 } from './migrations/1798761600000-erp-initial-schema';
 import { ErpAuditEventId1798761600001 } from './migrations/1798761600001-erp-audit-event-id';
 import { ErpAuditOutbox1798761600002 } from './migrations/1798761600002-erp-audit-outbox';
 import { ErpIdempotencyKeys1798761600003 } from './migrations/1798761600003-erp-idempotency-keys';
+import { ErpImportJobs1798761600004 } from './migrations/1798761600004-erp-import-jobs';
+import { ErpImportJobRows1798761600005 } from './migrations/1798761600005-erp-import-job-rows';
 
 const ENTITIES = [
   DeviceEntity,
@@ -30,6 +33,7 @@ const ENTITIES = [
   ErpJobRunEntity,
   ErpAuditOutboxEntity,
   ErpIdempotencyKeyEntity,
+  ErpImportJobEntity,
 ];
 
 const MIGRATIONS = [
@@ -37,6 +41,8 @@ const MIGRATIONS = [
   ErpAuditEventId1798761600001,
   ErpAuditOutbox1798761600002,
   ErpIdempotencyKeys1798761600003,
+  ErpImportJobs1798761600004,
+  ErpImportJobRows1798761600005,
 ];
 
 function isLocalHost(host: string): boolean {
@@ -61,6 +67,8 @@ function buildPoolOptions(config: ConfigService): Record<string, unknown> {
     idleTimeoutMillis: Number(config.get('DB_IDLE_TIMEOUT_MS') ?? 30_000),
     connectionTimeoutMillis: Number(config.get('DB_CONNECTION_TIMEOUT_MS') ?? 5_000),
     // Corta consultas colgadas antes de que el proxy (Render ~100 s) las mate.
+    // La importación masiva abre transacciones por lotes; el worker usa
+    // SET LOCAL statement_timeout para sus chunks (ver ProductsBulkImporter).
     statement_timeout: Number(config.get('DB_STATEMENT_TIMEOUT_MS') ?? 15_000),
     query_timeout: Number(config.get('DB_QUERY_TIMEOUT_MS') ?? 15_000),
   };

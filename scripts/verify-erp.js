@@ -107,6 +107,33 @@ function request(method, url, body, headers = {}) {
   });
 }
 
+/** Igual que `request` pero devuelve el buffer crudo (descarga de plantillas). */
+function requestRaw(method, url, body, headers = {}) {
+  const payload = body ? JSON.stringify(body) : null;
+  const opts = {
+    method,
+    path: url,
+    host: '127.0.0.1',
+    port: PORT,
+    headers: {
+      ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
+      ...headers,
+    },
+  };
+  return new Promise((resolve, reject) => {
+    const req = http.request(opts, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        resolve({ status: res.statusCode, headers: res.headers, buffer: Buffer.concat(chunks) });
+      });
+    });
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
 function assert(cond, msg) {
   if (!cond) {
     console.error('✗ FAIL:', msg);
@@ -481,6 +508,162 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     );
     const redundancySeller = await request('GET', '/api/erp/health/redundancy', null, bearer(sellerToken));
     assert(redundancySeller.status === 403, 'health/redundancy restringido a admin → 403');
+
+    // 15) Importación masiva de productos (XLSX/CSV): plantilla, validación y job asíncrono
+    const tpl = await requestRaw('GET', '/api/erp/products/bulk/template', null, bearer(adminToken));
+    assert(
+      tpl.status === 200 &&
+        /spreadsheetml/.test(tpl.headers['content-type'] || '') &&
+        tpl.buffer.slice(0, 2).toString('latin1') === 'PK',
+      'plantilla XLSX de productos se descarga (ZIP/XLSX válido)',
+    );
+    const tplCsv = await requestRaw('GET', '/api/erp/products/bulk/template?format=csv', null, bearer(adminToken));
+    assert(
+      tplCsv.status === 200 && /SKU,NAME,DESCRIPTION,PRICE_CENTS,STOCK,MIN_STOCK,PRICE/.test(tplCsv.buffer.toString('utf8')),
+      'plantilla CSV alternativa incluye cabeceras esperadas',
+    );
+
+    const sellerTemplate = await request('GET', '/api/erp/products/bulk/jobs', null, bearer(sellerToken));
+    assert(sellerTemplate.status === 200 && Array.isArray(sellerTemplate.body), 'seller puede consultar sus jobs de importación');
+
+    const sellerBulk = await request('POST', '/api/erp/products/bulk', {
+      rows: [{ sku: 'BULK-S', name: 'No permitido', priceCents: 100, stock: 1 }],
+    }, bearer(sellerToken));
+    assert(sellerBulk.status === 403, 'seller no puede importar productos en lote → 403');
+
+    const bulkValidate = await request('POST', '/api/erp/products/bulk/validate', {
+      rows: [
+        { sku: ' bulk-100 ', name: 'Producto bulk 1', description: 'x', priceCents: 1234, stock: 3, minStock: 1 },
+        { sku: 'BULK-101', name: 'Producto bulk 2', priceCents: 500, stock: 0 },
+        { sku: 'BULK-102', priceCents: 700, stock: -2 },
+      ],
+    }, bearer(adminToken));
+    assert(
+      bulkValidate.status === 200 && bulkValidate.body.totalRows === 3 && bulkValidate.body.validCount === 2,
+      'bulk/validate detecta errores de formato y no escribe nada',
+    );
+    assert(
+      bulkValidate.body.rows[0].valid === true && bulkValidate.body.rows[0].data.sku === 'BULK-100',
+      'bulk/validate normaliza SKU (trim + mayúsculas) con las reglas de CreateProductDto',
+    );
+    assert(
+      bulkValidate.body.rows[2].valid === false &&
+        bulkValidate.body.rows[2].errors.length === 2 &&
+        bulkValidate.body.rows[2].errors.some((e) => e.field === 'name') &&
+        bulkValidate.body.rows[2].errors.some((e) => e.field === 'stock'),
+      'bulk/validate reporta todos los errores de una fila (nombre y stock)',
+    );
+
+    const productsAfterValidate = await request('GET', '/api/erp/products?search=BULK-1', null, bearer(adminToken));
+    assert(productsAfterValidate.body.total === 0, 'bulk/validate no inserta productos');
+
+    const dupFile = await request('POST', '/api/erp/products/bulk/validate', {
+      rows: [
+        { sku: 'BULK-200', name: 'A', priceCents: 100, stock: 1 },
+        { sku: 'BULK-200', name: 'B', priceCents: 100, stock: 1 },
+      ],
+    }, bearer(adminToken));
+    assert(
+      dupFile.body.validCount === 1 && dupFile.body.duplicateCount === 1 && dupFile.body.rows[1].valid === false,
+      'bulk/validate marca SKU duplicado dentro del archivo',
+    );
+
+    const existingFile = await request('POST', '/api/erp/products/bulk/validate', {
+      rows: [
+        { sku: 'LAP-001', name: 'Ya existe', priceCents: 100, stock: 1 },
+        { sku: 'BULK-201', name: 'Nuevo', priceCents: 100, stock: 4 },
+      ],
+    }, bearer(adminToken));
+    assert(
+      existingFile.body.validCount === 1 &&
+        existingFile.body.rows[0].valid === false &&
+        /already exists/i.test(existingFile.body.rows[0].errors[0].message),
+      'bulk/validate detecta SKU ya existente en catálogo',
+    );
+
+    const emptyBulk = await request('POST', '/api/erp/products/bulk', { rows: [] }, bearer(adminToken));
+    assert(emptyBulk.status === 400, 'POST /bulk con 0 filas → 400');
+
+    const bulkImport = await request('POST', '/api/erp/products/bulk', {
+      fileName: 'test.xlsx',
+      mode: 'valid_only',
+      rows: [
+        { sku: 'BULK-100', name: 'Producto bulk 1', description: 'x', priceCents: 1234, stock: 3, minStock: 1 },
+        { sku: 'BULK-101', name: 'Producto bulk 2', priceCents: 500, stock: 0 },
+        { sku: 'BULK-102', name: 'Producto bulk 3', priceCents: 700 },
+        { sku: 'LAP-001', name: 'Ya existe', priceCents: 100, stock: 1 },
+      ],
+    }, bearer(adminToken));
+    assert(
+      bulkImport.status === 202 && typeof bulkImport.body.jobId === 'number',
+      'POST /bulk responde 202 con jobId (no bloquea el request)',
+    );
+    const jobId = bulkImport.body.jobId;
+    let bulkJob = null;
+    for (let i = 0; i < 20 && !bulkJob; i++) {
+      const res = await request('GET', `/api/erp/products/bulk/jobs/${jobId}`, null, bearer(adminToken));
+      if (res.status === 200 && ['DONE', 'DONE_WITH_ERRORS', 'FAILED'].includes(res.body.status)) bulkJob = res.body;
+      else await new Promise((r) => setTimeout(r, 100));
+    }
+    assert(
+      !!bulkJob && bulkJob.status === 'DONE_WITH_ERRORS' && bulkJob.insertedRows === 2 && bulkJob.invalidRows === 1 && bulkJob.skippedRows === 1,
+      'worker importa filas válidas, descarta inválidas y omite SKU existentes (valid_only)',
+    );
+    assert(
+      bulkJob.processedRows === 4 && bulkJob.totalRows === 4 && Array.isArray(bulkJob.errors) && bulkJob.errors.length === 1,
+      'job reporta progreso completo y errores por fila',
+    );
+
+    const bulkProduct = await request('GET', '/api/erp/products?search=BULK-100', null, bearer(adminToken));
+    assert(
+      bulkProduct.status === 200 && bulkProduct.body.total === 1 && bulkProduct.body.items[0].stock === 3,
+      'producto importado existe con stock inicial correcto',
+    );
+    const bulkMoves = await request('GET', `/api/erp/products/${bulkProduct.body.items[0].id}/moves`, null, bearer(adminToken));
+    assert(
+      bulkMoves.body.length === 1 &&
+        bulkMoves.body[0].type === 'IN' &&
+        bulkMoves.body[0].qty === 3 &&
+        bulkMoves.body[0].createdBy === adminId &&
+        /Importación masiva/.test(bulkMoves.body[0].reason),
+      'stock inicial de producto importado se registra como movimiento IN con el usuario autenticado',
+    );
+    const bulkZero = await request('GET', '/api/erp/products?search=BULK-101', null, bearer(adminToken));
+    assert(
+      bulkZero.body.total === 1 && bulkZero.body.items[0].stock === 0,
+      'producto importado con stock 0 se crea sin movimiento IN',
+    );
+
+    const allOrNothing = await request('POST', '/api/erp/products/bulk', {
+      fileName: 'bad.xlsx',
+      mode: 'all_or_nothing',
+      rows: [
+        { sku: 'BULK-300', name: 'Valido', priceCents: 100, stock: 1 },
+        { sku: 'BULK-301', name: '', priceCents: 100, stock: 1 },
+      ],
+    }, bearer(adminToken));
+    let badJob = null;
+    for (let i = 0; i < 20 && !badJob; i++) {
+      const res = await request('GET', `/api/erp/products/bulk/jobs/${allOrNothing.body.jobId}`, null, bearer(adminToken));
+      if (res.status === 200 && ['DONE', 'DONE_WITH_ERRORS', 'FAILED'].includes(res.body.status)) badJob = res.body;
+      else await new Promise((r) => setTimeout(r, 100));
+    }
+    assert(
+      !!badJob && badJob.status === 'FAILED' && badJob.insertedRows === 0,
+      'modo all-or-nothing: si una fila es inválida no se importa nada',
+    );
+    const bulk300 = await request('GET', '/api/erp/products?search=BULK-300', null, bearer(adminToken));
+    assert(bulk300.body.total === 0, 'all-or-nothing no insertó la fila válida del lote fallido');
+
+    const jobs = await request('GET', '/api/erp/products/bulk/jobs', null, bearer(adminToken));
+    assert(jobs.status === 200 && jobs.body.length >= 2 && jobs.body.some((j) => j.id === jobId), 'historial de jobs de importación disponible');
+
+    await app.get(ErpAuditQueueService).flush();
+    const auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+    assert(
+      auditAfterBulk.body.some((a) => a.action === 'PRODUCT_BULK_IMPORT'),
+      'auditoría registra la importación masiva (PRODUCT_BULK_IMPORT)',
+    );
 
     console.log(`\n✅ Verificación ERP completa: ${passed} checks pasaron.`);
   } finally {

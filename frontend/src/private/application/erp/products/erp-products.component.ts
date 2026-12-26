@@ -1,6 +1,7 @@
 import { Component, inject, signal, OnInit } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
+import { RouterLink } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
 import { ErpProductsService } from '../../../infrastructure/services/erp-products.service';
@@ -11,7 +12,7 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
 @Component({
   selector: 'app-erp-products',
   standalone: true,
-  imports: [CommonModule, FormsModule, CentsPipe, IconComponent],
+  imports: [CommonModule, FormsModule, RouterLink, CentsPipe, IconComponent],
   template: `
     <div class="space-y-5">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -22,10 +23,16 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
           </p>
         </div>
         @if (auth.isAdmin) {
-          <button type="button" (click)="openCreate()" class="btn-primary">
-            <app-icon name="plus" [size]="16" />
-            New product
-          </button>
+          <div class="flex flex-wrap gap-2">
+            <a routerLink="/erp/products/import" class="btn-outline">
+              <app-icon name="upload" [size]="16" />
+              Bulk import
+            </a>
+            <button type="button" (click)="openCreate()" class="btn-primary">
+              <app-icon name="plus" [size]="16" />
+              New product
+            </button>
+          </div>
         }
       </div>
 
