@@ -1,6 +1,5 @@
 import { Component, signal, computed, HostListener } from '@angular/core';
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
 
 export interface Project {
   id: number;
@@ -23,7 +22,7 @@ const FINANZAS_IMAGES = Array.from(
 @Component({
   selector: 'app-projects-slider',
   standalone: true,
-  imports: [CommonModule, RouterLink],
+  imports: [CommonModule],
   templateUrl: './projects-slider.component.html',
 })
 export class ProjectsSliderComponent {
@@ -92,15 +91,6 @@ export class ProjectsSliderComponent {
       placeholderColor: 'from-pink-400 to-rose-600',
       tags: ['Vue.js', 'Web3.js', 'Ethers.js', 'MetaMask'],
       imageUrl: 'https://via.placeholder.com/800x450/EC4899/FFFFFF?text=Web3+Platform',
-    },
-    {
-      id: 7,
-      title: 'clickTecnologico',
-      description: 'ERP/POS para tienda de tecnología: inventario, ventas, caja, clientes, deudas y órdenes de servicio.',
-      category: 'Full Stack',
-      placeholderColor: 'from-indigo-400 to-indigo-600',
-      tags: ['NestJS', 'Angular 18', 'PostgreSQL'],
-      imageUrl: 'https://via.placeholder.com/800x450/4F46E5/FFFFFF?text=clickTecnologico',
     },
     {
       id: 8,
