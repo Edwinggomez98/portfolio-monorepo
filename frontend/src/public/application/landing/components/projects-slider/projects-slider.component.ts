@@ -12,6 +12,7 @@ export interface Project {
   tags: string[];
   imageUrl: string;
   gallery?: string[];
+  url?: string;
 }
 
 const FINANZAS_IMAGES = Array.from(
@@ -109,6 +110,16 @@ export class ProjectsSliderComponent {
       placeholderColor: 'from-teal-400 to-teal-600',
       tags: ['React 19', 'TypeScript', 'Zustand', 'Tailwind'],
       imageUrl: 'https://via.placeholder.com/800x450/14B8A6/FFFFFF?text=MVPScvr',
+    },
+    {
+      id: 9,
+      title: 'Taller Tecnológico',
+      description: 'Sistema de tienda y taller tecnológico con gestión de inventario, ventas y órdenes de servicio.',
+      category: 'Full Stack',
+      placeholderColor: 'from-cyan-400 to-sky-600',
+      tags: ['Angular', 'Responsive', 'Render'],
+      imageUrl: 'https://via.placeholder.com/800x450/0284C7/FFFFFF?text=Taller+Tecnologico',
+      url: 'https://tallertecnologico-front.onrender.com/',
     },
   ];
 
