@@ -19,6 +19,11 @@ const FINANZAS_IMAGES = Array.from(
   (_, i) => `/assets/finanzas (${i + 1}).png`,
 );
 
+const REALSTATE_IMAGES = Array.from(
+  { length: 3 },
+  (_, i) => `/assets/realState ${i + 1}.png`,
+);
+
 @Component({
   selector: 'app-projects-slider',
   standalone: true,
@@ -54,7 +59,8 @@ export class ProjectsSliderComponent {
       category: 'Full Stack',
       placeholderColor: 'from-blue-400 to-blue-600',
       tags: ['Angular', 'Node.js', 'PostgreSQL'],
-      imageUrl: 'https://via.placeholder.com/800x450/3B82F6/FFFFFF?text=Real+Estate+Platform',
+      imageUrl: REALSTATE_IMAGES[0],
+      gallery: REALSTATE_IMAGES,
     },
     {
       id: 2,
