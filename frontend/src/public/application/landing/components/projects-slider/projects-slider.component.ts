@@ -57,6 +57,14 @@ const MVSCVR_IMAGES = [
   '/assets/mvscvr-08-pago.png',
 ];
 
+const WEB3_IMAGES = [
+  '/assets/web3-01-landing.png',
+  '/assets/web3-02-balance.png',
+  '/assets/web3-03-nft.png',
+  '/assets/web3-04-settings.png',
+  '/assets/web3-05-transfers.png',
+];
+
 @Component({
   selector: 'app-projects-slider',
   standalone: true,
@@ -131,7 +139,8 @@ export class ProjectsSliderComponent {
       category: 'Frontend',
       placeholderColor: 'from-pink-400 to-rose-600',
       tags: ['Vue.js', 'Web3.js', 'Ethers.js', 'MetaMask'],
-      imageUrl: 'https://via.placeholder.com/800x450/EC4899/FFFFFF?text=Web3+Platform',
+      imageUrl: WEB3_IMAGES[0],
+      gallery: WEB3_IMAGES,
     },
     {
       id: 8,
