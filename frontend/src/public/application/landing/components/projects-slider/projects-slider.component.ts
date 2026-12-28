@@ -24,6 +24,17 @@ const REALSTATE_IMAGES = Array.from(
   (_, i) => `/assets/realState ${i + 1}.png`,
 );
 
+const CURRENCY_EXCHANGE_IMAGES = [
+  '/assets/web-landing.png',
+  '/assets/web-login.png',
+  '/assets/web-mock-main.png',
+  '/assets/web-mock-quotization.png',
+  '/assets/web-mock-history.png',
+  '/assets/admin-mock-board.png',
+  '/assets/admin-mock-profiles.png',
+  '/assets/admin-mock-settings.png',
+];
+
 @Component({
   selector: 'app-projects-slider',
   standalone: true,
@@ -78,7 +89,8 @@ export class ProjectsSliderComponent {
       category: 'Full Stack',
       placeholderColor: 'from-orange-400 to-amber-600',
       tags: ['Angular', 'NestJS', 'TypeORM', 'AWS'],
-      imageUrl: 'https://via.placeholder.com/800x450/F59E0B/FFFFFF?text=Currency+Exchange',
+      imageUrl: CURRENCY_EXCHANGE_IMAGES[0],
+      gallery: CURRENCY_EXCHANGE_IMAGES,
     },
     {
       id: 5,
