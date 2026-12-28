@@ -39,7 +39,7 @@ export class DemosComponent {
       title: 'Taller Tecnológico',
       description:
         'Store and workshop management system: inventory, sales and service orders.',
-      imageUrl: '/assets/demos/taller-tecnologico.png',
+      imageUrl: '/assets/taller-01-ventas.png',
       link: 'https://tallertecnologico-front.onrender.com/',
       external: true,
       tags: ['Angular', 'Responsive', 'Render'],

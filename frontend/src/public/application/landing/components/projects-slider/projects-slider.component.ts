@@ -57,6 +57,14 @@ const MVSCVR_IMAGES = [
   '/assets/mvscvr-08-pago.png',
 ];
 
+const TALLER_IMAGES = [
+  '/assets/taller-01-ventas.png',
+  '/assets/taller-02-inventario.png',
+  '/assets/taller-03-servicios.png',
+  '/assets/taller-04-caja.png',
+  '/assets/taller-05-deudas.png',
+];
+
 const WEB3_IMAGES = [
   '/assets/web3-01-landing.png',
   '/assets/web3-02-balance.png',
@@ -159,7 +167,8 @@ export class ProjectsSliderComponent {
       category: 'Full Stack',
       placeholderColor: 'from-cyan-400 to-sky-600',
       tags: ['Angular', 'Responsive', 'Render'],
-      imageUrl: 'https://via.placeholder.com/800x450/0284C7/FFFFFF?text=Taller+Tecnologico',
+      imageUrl: TALLER_IMAGES[0],
+      gallery: TALLER_IMAGES,
       url: 'https://tallertecnologico-front.onrender.com/',
     },
   ];
