@@ -35,6 +35,17 @@ const CURRENCY_EXCHANGE_IMAGES = [
   '/assets/admin-mock-settings.png',
 ];
 
+const ERP_MIDDLEWARE_IMAGES = [
+  '/assets/01-login.png',
+  '/assets/02-dashboard.png',
+  '/assets/03-integraciones.png',
+  '/assets/04-proveedor.png',
+  '/assets/05-productos.png',
+  '/assets/06-inventarios.png',
+  '/assets/07-ventas.png',
+  '/assets/08-precios.png',
+];
+
 @Component({
   selector: 'app-projects-slider',
   standalone: true,
@@ -80,7 +91,8 @@ export class ProjectsSliderComponent {
       category: 'Backend',
       placeholderColor: 'from-purple-400 to-purple-600',
       tags: ['PHP', 'Laravel', 'RabbitMQ', 'Redis'],
-      imageUrl: 'https://via.placeholder.com/800x450/8B5CF6/FFFFFF?text=ERP+Middleware',
+      imageUrl: ERP_MIDDLEWARE_IMAGES[0],
+      gallery: ERP_MIDDLEWARE_IMAGES,
     },
     {
       id: 4,
