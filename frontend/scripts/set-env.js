@@ -45,6 +45,7 @@ const apiUrl = resolveVar(
   isDev ? 'http://localhost:3000/api' : undefined,
 );
 const apiKey = resolveVar('API_KEY', fileVars, isDev ? undefined : undefined);
+const formspreeId = resolveVar('FORMSPREE_ID', fileVars, '');
 
 if (!apiUrl) {
   console.error('ERROR: API_URL no está definida.');
@@ -60,6 +61,7 @@ if (!apiKey) {
 
 const normalized = apiUrl.replace(/\/$/, '');
 const escapedKey = apiKey.replace(/'/g, "\\'");
+const escapedFormspreeId = formspreeId.replace(/'/g, "\\'");
 const outFile = isDev ? 'environment.ts' : 'environment.prod.ts';
 const outPath = path.join(rootDir, 'src/environments', outFile);
 
@@ -68,6 +70,7 @@ export const environment = {
   production: ${isDev ? 'false' : 'true'},
   apiUrl: '${normalized}',
   apiKey: '${escapedKey}',
+  formspreeId: '${escapedFormspreeId}',
 };
 `;
 

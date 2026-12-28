@@ -13,7 +13,7 @@
             Edwing<span class="text-gray-400 dark:text-gray-500">.</span>Gomez
           </span>
           <p class="mt-3 text-sm text-gray-600 dark:text-gray-400 leading-relaxed">
-            Full Stack Developer &amp; DevOps enthusiast.<br>
+            Full Stack Developer.<br>
             Building digital solutions from Venezuela for the world.
           </p>
         </div>
@@ -137,7 +137,7 @@
                 id="contact-email"
                 type="email"
                 formControlName="email"
-                placeholder="tu@email.com"
+                placeholder="you@email.com"
                 class="input-field"/>
               @if (hasError('email', 'email')) {
                 <p class="text-xs text-red-600 dark:text-red-400 mt-1">Invalid email.</p>
@@ -157,6 +157,12 @@
                 <p class="text-xs text-red-600 dark:text-red-400 mt-1">Message is required.</p>
               }
             </div>
+
+            @if (errorMessage) {
+              <p class="text-xs text-red-600 dark:text-red-400" role="alert">
+                {{ errorMessage }}
+              </p>
+            }
 
             <button
               type="submit"

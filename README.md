@@ -4,7 +4,7 @@ Monorepo con **Frontend (Angular 19 + TailwindCSS)** y **Backend (NestJS + Postg
 
 El frontend incluye una **landing page pública** como portfolio profesional con dark mode, slider de proyectos, sección de experiencia, habilidades y educación, además de un **ERP de demostración** en `/erp` (inventario, ventas, facturación, auditoría y reset semanal).
 
-> 🌐 **Portfolio:** [edwinggomez.dev](https://github.com/Edwinggomez98) · [LinkedIn](https://www.linkedin.com/in/edwing-gomez-782a72289/) · [GitHub](https://github.com/Edwinggomez98)
+> 🌐 **Portfolio:** [portfolio-monorepo-two.vercel.app](https://portfolio-monorepo-two.vercel.app/) · [LinkedIn](https://www.linkedin.com/in/edwing-gomez-782a72289/) · [GitHub](https://github.com/Edwinggomez98)
 
 ---
 

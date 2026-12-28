@@ -20,7 +20,7 @@
       </div>
       <div class="flex justify-between text-sm">
         <span class="text-gray-500 dark:text-gray-400">
-          IVA ({{ taxRate$ | async }}%)
+          VAT ({{ taxRate$ | async }}%)
         </span>
         <span class="font-mono font-medium text-gray-800 dark:text-gray-200">
           {{ currency$ | async }} {{ (tax$ | async) | number:'1.2-2' }}

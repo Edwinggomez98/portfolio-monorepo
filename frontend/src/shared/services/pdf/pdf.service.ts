@@ -102,8 +102,8 @@ export class PdfService {
 
     doc.text('#',          cols.idx,   y + 5.5);
     doc.text('Description', cols.desc,  y + 5.5);
-    doc.text('Cant.',       cols.qty,   y + 5.5);
-    doc.text('P. Unit.',    cols.price, y + 5.5);
+    doc.text('Qty',        cols.qty,   y + 5.5);
+    doc.text('Unit Price',  cols.price, y + 5.5);
     doc.text('Subtotal',    cols.sub,   y + 5.5);
 
     y += 8;
@@ -154,7 +154,7 @@ export class PdfService {
     };
 
     addTotal('Subtotal:',                  fmt(quote.subtotal));
-    addTotal(`IVA (${quote.taxRate}%):`,   fmt(quote.tax));
+    addTotal(`VAT (${quote.taxRate}%):`,   fmt(quote.tax));
     addTotal('TOTAL:',                     fmt(quote.total), true, true);
 
     // ── Notas ─────────────────────────────────────────────────────────────────
@@ -163,7 +163,7 @@ export class PdfService {
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(9);
       doc.setTextColor(...dark);
-      doc.text('NOTAS:', pad, y);
+      doc.text('NOTES:', pad, y);
       y += 5;
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(8);
@@ -184,7 +184,7 @@ export class PdfService {
     doc.setFontSize(7);
     doc.setTextColor(...gray);
     doc.text('This document is a quote and does not constitute a legal invoice.', W / 2, footerY, { align: 'center' });
-    doc.text(`Generado el ${fmtDate(quote.date)} · edwinggomez.vercel.app`, W / 2, footerY + 5, { align: 'center' });
+    doc.text(`Generated on ${fmtDate(quote.date)} · portfolio-monorepo-two.vercel.app`, W / 2, footerY + 5, { align: 'center' });
 
     // ── Guardar ───────────────────────────────────────────────────────────────
     doc.save(`Quote-${quote.number}.pdf`);

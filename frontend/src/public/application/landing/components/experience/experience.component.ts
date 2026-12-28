@@ -25,32 +25,32 @@ export class ExperienceComponent {
     {
       role: 'Full Stack Developer',
       company: 'Kumisoft & Arrsoft',
-      period: '2023 — 2026',
+      period: '2023 — Present',
       current: true,
       type: 'fullstack',
       projects: [
         {
           name: 'Real Estate Platform',
           description:
-            'Web platform for property management, payment gateway integration and advanced reporting modules.',
+            'Full platform for property management, search, buy/rent listings, payment gateway integration, advanced reporting modules and an admin panel.',
           tags: ['Angular', 'Node.js', 'PostgreSQL', 'Docker'],
         },
         {
           name: 'ERP Middleware',
           description:
-            'Middleware architecture for bidirectional data synchronization between legacy ERP systems and new REST APIs.',
-          tags: ['PHP/Laravel', 'RabbitMQ', 'MySQL', 'Redis'],
+            'Enterprise middleware architecture for bidirectional data synchronization between legacy ERP systems and modern REST APIs.',
+          tags: ['PHP', 'Laravel', 'RabbitMQ', 'MySQL', 'Redis'],
         },
         {
-          name: 'FinTech Platform',
+          name: 'Fintech Platform',
           description:
-            'Fintech application for investment portfolio management with real-time financial data visualization.',
-          tags: ['Angular', 'NestJS', 'Docker'],
+            'Financial education platform with responsive learning flows and high-performance content delivery.',
+          tags: ['Angular 19', 'NestJS', 'MongoDB', 'Docker', 'API Optimization'],
         },
         {
           name: 'Currency Exchange',
           description:
-            'Currency exchange platform with real-time rate module, KYC/AML compliance and admin dashboard.',
+            'Currency exchange platform with real-time rates, KYC/AML compliance, automated reports and an admin dashboard.',
           tags: ['Angular', 'NestJS', 'TypeORM', 'AWS'],
         },
       ],
@@ -64,14 +64,14 @@ export class ExperienceComponent {
         {
           name: 'Zendesk Integrations',
           description:
-            'Embedded apps built on the Zendesk SDK, support workflow automation and agent performance dashboards.',
+            'Embedded Zendesk apps built on the Zendesk SDK for support workflow automation and agent performance dashboards.',
           tags: ['JavaScript', 'Zendesk SDK', 'REST APIs', 'CSS3'],
         },
         {
           name: 'Web3 Platform',
           description:
-            'Decentralized frontend with wallet integration (MetaMask), smart contract interaction and on-chain transaction visualisation.',
-          tags: ['Vue.js', 'Web3.js', 'Ethers.js', 'TailwindCSS'],
+            'Decentralized frontend with MetaMask wallet integration, smart contract interaction and on-chain transaction visualization.',
+          tags: ['Vue.js', 'Web3.js', 'Ethers.js', 'MetaMask', 'TailwindCSS'],
         },
       ],
     },

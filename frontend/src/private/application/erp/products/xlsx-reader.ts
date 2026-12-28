@@ -48,7 +48,7 @@ function readZipEntries(buffer: ArrayBuffer): Map<string, ZipEntry> {
   const view = new DataView(buffer);
   const length = buffer.byteLength;
   const eocd = findEocd(view, length);
-  if (eocd < 0) throw new Error('Archivo no es un XLSX/ZIP válido');
+  if (eocd < 0) throw new Error('File is not a valid XLSX/ZIP archive');
   const total = view.getUint16(eocd + 10, true);
   let offset = view.getUint32(eocd + 16, true);
   const entries = new Map<string, ZipEntry>();
@@ -84,7 +84,7 @@ async function extractEntry(buffer: ArrayBuffer, entry: ZipEntry): Promise<strin
     return enc.decode(raw);
   }
   if (entry.method !== 8) {
-    throw new Error('Método de compresión XLSX no soportado');
+    throw new Error('Unsupported XLSX compression method');
   }
   const DS = (globalThis as unknown as { DecompressionStream?: new (format: string) => unknown })
     .DecompressionStream as (new (format: string) => { readable: ReadableStream<Uint8Array> }) | undefined;
@@ -116,7 +116,7 @@ async function extractEntry(buffer: ArrayBuffer, entry: ZipEntry): Promise<strin
 function parseXml(text: string): Document {
   const doc = new DOMParser().parseFromString(text, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0) {
-    throw new Error('XML interno del XLSX inválido');
+    throw new Error('Invalid XLSX internal XML');
   }
   return doc;
 }
@@ -273,7 +273,7 @@ export async function parseXlsxBuffer(buffer: ArrayBuffer): Promise<ParsedSheet>
   const workbookXml = await get('xl/workbook.xml');
   const relsXml = await get('xl/_rels/workbook.xml.rels');
   if (!workbookXml || !relsXml) {
-    throw new Error('El archivo no es un XLSX válido (faltan metadatos del libro)');
+    throw new Error('File is not a valid XLSX (missing workbook metadata)');
   }
   const sharedXml = await get('xl/sharedStrings.xml');
   const shared = sharedXml ? readSharedStrings(parseXml(sharedXml)) : [];

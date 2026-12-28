@@ -13,8 +13,8 @@ export class HeaderComponent {
 
   downloadCV(): void {
     const link = document.createElement('a');
-    link.href = '/assets/cv-edwing-gomez.pdf';
-    link.download = 'CV-Edwing-Gomez.pdf';
+    link.href = '/assets/cv-edwing-gomez-en.pdf';
+    link.download = 'cv-edwing-gomez-en.pdf';
     link.click();
   }
 }

@@ -36,9 +36,9 @@ export class DemosComponent {
     },
     {
       id: 'taller',
-      title: 'Taller Tecnológico',
+      title: 'Tech Workshop',
       description:
-        'Store and workshop management system: inventory, sales and service orders.',
+        'Store and tech workshop management system with inventory, sales and service orders.',
       imageUrl: '/assets/taller-01-ventas.png',
       link: 'https://tallertecnologico-front.onrender.com/',
       external: true,
@@ -50,7 +50,7 @@ export class DemosComponent {
       title: 'Quote Generator',
       description:
         'Generate professional quotes with reactive state management and one-click PDF download.',
-      imageUrl: '/assets/demos/cotizador-preview.png',
+      imageUrl: '/assets/demos/cotizador.png',
       link: '/cotizador',
       external: false,
       tags: ['NgRx Store', 'jsPDF', 'Angular 19'],

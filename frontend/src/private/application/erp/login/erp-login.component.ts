@@ -14,15 +14,15 @@ import { environment } from '../../../../environments/environment';
  * Se muestran en el login hasta que `/erp/auth/wake` responde.
  */
 const WARMUP_MESSAGES = [
-  'Despertando al backend… parece que le gusta dormir hasta tarde.',
-  'Calentando el motor de la demo: café para el servidor, por favor.',
-  'El servidor se está colocando la corbata. Un momentito…',
-  'Cargando datos, facturas y algún que otro bug muy pequeño.',
-  'Negociando con la base de datos: dice que está en huelga de sueño.',
-  'Afinando el ERP. Suena a máquina de escribir, es normal.',
-  'Ya casi está… el backend ha encontrado el botón de encendido.',
-  'Despertando al becario. Perdón, al servidor. Ya vamos…',
-  'Traduciendo ceros y unos a algo legible. Casi listo.',
+  'Waking up the backend… it seems to enjoy sleeping in.',
+  'Warming up the demo engine: coffee for the server, please.',
+  'The server is putting on its tie. Just a moment…',
+  'Loading data, invoices and the occasional tiny bug.',
+  'Negotiating with the database: it says it is on a sleep strike.',
+  'Tuning the ERP. It sounds like a typewriter, that is normal.',
+  'Almost there… the backend found the power button.',
+  'Waking up the intern. Sorry, the server. Here we go…',
+  'Translating zeros and ones into something readable. Almost ready.',
 ];
 
 @Component({
@@ -60,7 +60,7 @@ const WARMUP_MESSAGES = [
               {{ warmupMessage() }}
             </p>
             <p class="mt-2 text-xs text-gray-400 dark:text-gray-500">
-              El servidor gratuito se duerme de vez en cuando. Esto suele tardar menos de una vuelta al café.
+              The free server takes a nap from time to time. This usually takes less time than a coffee break.
             </p>
           </div>
         } @else {

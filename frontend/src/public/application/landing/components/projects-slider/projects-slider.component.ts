@@ -1,18 +1,7 @@
-import { Component, signal, computed, HostListener } from '@angular/core';
+import { Component } from '@angular/core';
 import { CommonModule } from '@angular/common';
-
-export interface Project {
-  id: number;
-  title: string;
-  description: string;
-  details?: string;
-  category: string;
-  placeholderColor: string;
-  tags: string[];
-  imageUrl: string;
-  gallery?: string[];
-  url?: string;
-}
+import { ProjectGroupComponent } from './project-group.component';
+import { Project } from './project.model';
 
 const FINANZAS_IMAGES = Array.from(
   { length: 8 },
@@ -76,15 +65,11 @@ const WEB3_IMAGES = [
 @Component({
   selector: 'app-projects-slider',
   standalone: true,
-  imports: [CommonModule],
+  imports: [CommonModule, ProjectGroupComponent],
   templateUrl: './projects-slider.component.html',
 })
 export class ProjectsSliderComponent {
-  currentIndex = signal(0);
-  galleryOpen = signal(false);
-  galleryIndex = signal(0);
-
-  readonly projects: Project[] = [
+  readonly productionProjects: Project[] = [
     {
       id: 3,
       title: 'Fintech Platform',
@@ -97,34 +82,37 @@ export class ProjectsSliderComponent {
         'Through aggregation pipelines and API optimization, response times dropped from ~15s to 2–4s per module.',
       category: 'Full Stack',
       placeholderColor: 'from-green-400 to-emerald-600',
-      tags: ['Angular 19', 'MongoDB', 'API Optimization'],
+      tags: ['Angular 19', 'NestJS', 'MongoDB', 'Docker', 'API Optimization'],
       imageUrl: FINANZAS_IMAGES[1],
       gallery: FINANZAS_IMAGES,
     },
     {
       id: 1,
       title: 'Real Estate Platform',
-      description: 'Full platform for property management, search, buy/rent listings with an advanced admin panel.',
+      description:
+        'Full platform for property management, search, buy/rent listings, payment gateway integration, advanced reporting modules and an admin panel.',
       category: 'Full Stack',
       placeholderColor: 'from-blue-400 to-blue-600',
-      tags: ['Angular', 'Node.js', 'PostgreSQL'],
+      tags: ['Angular', 'Node.js', 'PostgreSQL', 'Docker'],
       imageUrl: REALSTATE_IMAGES[0],
       gallery: REALSTATE_IMAGES,
     },
     {
       id: 2,
       title: 'ERP Middleware',
-      description: 'Enterprise middleware architecture for data synchronization between legacy systems and modern APIs.',
+      description:
+        'Enterprise middleware architecture for bidirectional data synchronization between legacy ERP systems and modern REST APIs.',
       category: 'Backend',
       placeholderColor: 'from-purple-400 to-purple-600',
-      tags: ['PHP', 'Laravel', 'RabbitMQ', 'Redis'],
+      tags: ['PHP', 'Laravel', 'RabbitMQ', 'MySQL', 'Redis'],
       imageUrl: ERP_MIDDLEWARE_IMAGES[0],
       gallery: ERP_MIDDLEWARE_IMAGES,
     },
     {
       id: 4,
       title: 'Currency Exchange',
-      description: 'Currency exchange platform with real-time rates, integrated KYC/AML and automated reports.',
+      description:
+        'Currency exchange platform with real-time rates, KYC/AML compliance, automated reports and an admin dashboard.',
       category: 'Full Stack',
       placeholderColor: 'from-orange-400 to-amber-600',
       tags: ['Angular', 'NestJS', 'TypeORM', 'AWS'],
@@ -134,36 +122,29 @@ export class ProjectsSliderComponent {
     {
       id: 5,
       title: 'Zendesk Integrations',
-      description: 'Embedded Zendesk apps for support workflow automation and agent metrics dashboards.',
+      description:
+        'Embedded Zendesk apps built on the Zendesk SDK for support workflow automation and agent performance dashboards.',
       category: 'Frontend',
       placeholderColor: 'from-cyan-400 to-cyan-600',
-      tags: ['JavaScript', 'Zendesk SDK', 'REST APIs'],
+      tags: ['JavaScript', 'Zendesk SDK', 'REST APIs', 'CSS3'],
       imageUrl: '/assets/zendesk-integrations.jpg',
     },
     {
       id: 6,
       title: 'Web3 Platform',
-      description: 'Decentralized frontend with crypto wallet integration, smart contracts and on-chain visualisation.',
+      description:
+        'Decentralized frontend with MetaMask wallet integration, smart contract interaction and on-chain transaction visualization.',
       category: 'Frontend',
       placeholderColor: 'from-pink-400 to-rose-600',
-      tags: ['Vue.js', 'Web3.js', 'Ethers.js', 'MetaMask'],
+      tags: ['Vue.js', 'Web3.js', 'Ethers.js', 'MetaMask', 'TailwindCSS'],
       imageUrl: WEB3_IMAGES[0],
       gallery: WEB3_IMAGES,
     },
     {
-      id: 8,
-      title: 'MVSCVR',
-      description: 'Prototipo móvil de billetera y marketplace, sin backend ni pagos reales.',
-      category: 'Frontend',
-      placeholderColor: 'from-teal-400 to-teal-600',
-      tags: ['React 19', 'TypeScript', 'Zustand', 'Tailwind'],
-      imageUrl: MVSCVR_IMAGES[0],
-      gallery: MVSCVR_IMAGES,
-    },
-    {
       id: 9,
-      title: 'Taller Tecnológico',
-      description: 'Sistema de tienda y taller tecnológico con gestión de inventario, ventas y órdenes de servicio.',
+      title: 'Tech Workshop',
+      description:
+        'Store and tech workshop management system with inventory, sales and service orders.',
       category: 'Full Stack',
       placeholderColor: 'from-cyan-400 to-sky-600',
       tags: ['Angular', 'Responsive', 'Render'],
@@ -173,62 +154,16 @@ export class ProjectsSliderComponent {
     },
   ];
 
-  readonly totalProjects = computed(() => this.projects.length);
-  readonly currentProject = computed(() => this.projects[this.currentIndex()]);
-  readonly activeGallery = computed(() => this.currentProject().gallery ?? []);
-  readonly currentGalleryImage = computed(() => this.activeGallery()[this.galleryIndex()]);
-
-  isPlaceholder(imageUrl: string): boolean {
-    return imageUrl.includes('placeholder');
-  }
-
-  hasGallery(project: Project): boolean {
-    return (project.gallery?.length ?? 0) > 0;
-  }
-
-  openGallery(startIndex = 0): void {
-    this.galleryIndex.set(startIndex);
-    this.galleryOpen.set(true);
-  }
-
-  closeGallery(): void {
-    this.galleryOpen.set(false);
-  }
-
-  galleryPrev(): void {
-    const total = this.activeGallery().length;
-    this.galleryIndex.update((i) => (i === 0 ? total - 1 : i - 1));
-  }
-
-  galleryNext(): void {
-    const total = this.activeGallery().length;
-    this.galleryIndex.update((i) => (i === total - 1 ? 0 : i + 1));
-  }
-
-  goToGalleryImage(index: number): void {
-    this.galleryIndex.set(index);
-  }
-
-  @HostListener('document:keydown.escape')
-  onEscape(): void {
-    if (this.galleryOpen()) {
-      this.closeGallery();
-    }
-  }
-
-  prev(): void {
-    this.currentIndex.update((i) => (i === 0 ? this.projects.length - 1 : i - 1));
-  }
-
-  next(): void {
-    this.currentIndex.update((i) => (i === this.projects.length - 1 ? 0 : i + 1));
-  }
-
-  goTo(index: number): void {
-    this.currentIndex.set(index);
-  }
-
-  trackByProjectId(_: number, project: Project): number {
-    return project.id;
-  }
+  readonly prototypes: Project[] = [
+    {
+      id: 8,
+      title: 'MVSCVR',
+      description: 'Mobile wallet and marketplace prototype with no backend or real payments.',
+      category: 'Prototype',
+      placeholderColor: 'from-teal-400 to-teal-600',
+      tags: ['React 19', 'TypeScript', 'Zustand', 'Tailwind'],
+      imageUrl: MVSCVR_IMAGES[0],
+      gallery: MVSCVR_IMAGES,
+    },
+  ];
 }
