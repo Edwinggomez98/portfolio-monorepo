@@ -32,10 +32,34 @@ module.exports = {
           card: '#111827',
           surface: '#1F2937',
         },
+        // Landing (solo modo oscuro). Namespace propio: no altera los tokens
+        // compartidos que usan /erp y /cotizador.
+        landing: {
+          bg: '#0F0A1A',
+          surface: '#1A1228',
+          'surface-2': '#221838',
+          border: '#34264D',
+          text: '#F1ECFA',
+          muted: '#B4A7CC',
+          accent: '#A78BFA',
+          'accent-hover': '#BBA3FF',
+          btn: '#7C3AED',
+          'btn-hover': '#6D28D9',
+          warn: '#F0B44C',
+        },
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
         mono: ['JetBrains Mono', 'monospace'],
+        'landing-display': ['"Bricolage Grotesque"', 'system-ui', 'sans-serif'],
+        'landing-body': ['"Public Sans"', 'system-ui', 'sans-serif'],
+      },
+      spacing: {
+        'landing-section': '6rem',
+        'landing-gutter': '2rem',
+        'landing-stack': '1.25rem',
+        'landing-stack-lg': '2.5rem',
+        'landing-stack-xl': '4rem',
       },
       animation: {
         'fade-in': 'fadeIn 0.6s ease-out',

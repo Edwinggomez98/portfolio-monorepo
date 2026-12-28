@@ -1,79 +1,117 @@
-<section id="hero"
-  class="relative flex items-center bg-white dark:bg-darkbg
-         pt-24 pb-20 transition-colors duration-300">
+<section id="hero" class="relative pt-20 pb-20 sm:pt-24 sm:pb-28">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6">
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
 
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 w-full">
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
-
-      <!-- Contenido textual -->
-      <div class="lg:col-span-8">
-
-        <!-- Disponibilidad -->
-        <p class="inline-flex items-center gap-2 mb-8 text-sm text-gray-600 dark:text-gray-300">
-          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500" aria-hidden="true"></span>
+      <!-- Texto -->
+      <div class="lg:col-span-5">
+        <p class="inline-flex items-center gap-2 mb-6 text-sm text-landing-muted">
+          <span class="w-1.5 h-1.5 rounded-full bg-landing-warn" aria-hidden="true"></span>
           Available for new projects
         </p>
 
-        <!-- Nombre -->
-        <h1 class="text-5xl sm:text-6xl lg:text-7xl font-semibold tracking-tight
-                   text-gray-900 dark:text-white mb-6">
+        <h1
+          class="font-landing-display text-5xl sm:text-6xl lg:text-6xl font-semibold tracking-tight text-landing-text">
           Edwing Gomez
         </h1>
 
-        <!-- Título profesional -->
-        <p class="text-xl sm:text-2xl text-gray-600 dark:text-gray-300 mb-6">
+        <p class="mt-4 text-xl sm:text-2xl font-medium text-landing-text">
           Full Stack Developer
         </p>
 
-        <!-- Descripción -->
-        <p class="text-base sm:text-lg text-gray-600 dark:text-gray-400 leading-relaxed max-w-2xl mb-10">
+        <p class="mt-5 text-base sm:text-lg text-landing-muted leading-relaxed max-w-xl">
           4 years of experience since 2022 building web platforms across the JavaScript and PHP ecosystems,
           with a focus on high-performance products, ERP/Fintech integrations and Web3.
         </p>
 
-        <!-- CTAs -->
-        <div class="flex flex-wrap gap-3">
+        <div class="mt-8 flex flex-wrap gap-3">
           <a href="#projects" class="btn-primary">
             View projects
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+              stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M17 8l4 4m0 0l-4 4m4-4H3" />
             </svg>
           </a>
-          <a href="#demos" class="btn-outline">
-            Live demos
-          </a>
-          <a href="#contact" class="btn-outline">
-            Contact me
+          <a href="/assets/cv-edwing-gomez-en.pdf" download class="btn-outline">
+            Download CV
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24"
+              stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 3v12m0 0-5-5m5 5 5-5M4 21h16" />
+            </svg>
           </a>
         </div>
+
+        <dl class="mt-10 flex flex-wrap gap-x-8 gap-y-4 border-t border-landing-border pt-5">
+          <div>
+            <dt class="text-xs text-landing-muted">Experience</dt>
+            <dd class="font-landing-display text-2xl font-semibold tabular text-landing-text">4 years</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-landing-muted">Projects</dt>
+            <dd class="font-landing-display text-2xl font-semibold tabular text-landing-text">10+</dd>
+          </div>
+          <div>
+            <dt class="text-xs text-landing-muted">Industries</dt>
+            <dd class="font-landing-display text-2xl font-semibold tabular text-landing-text">4</dd>
+          </div>
+        </dl>
       </div>
 
-      <!-- Columna de datos -->
-      <dl class="lg:col-span-4 grid grid-cols-3 lg:grid-cols-1 gap-6 lg:gap-8
-                 lg:border-l lg:border-gray-200 lg:dark:border-gray-800 lg:pl-8">
-        <div>
-          <dt class="text-xs uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400 mb-1">Experience</dt>
-          <dd class="text-3xl font-semibold tabular-nums text-gray-900 dark:text-white">4 years</dd>
-        </div>
-        <div>
-          <dt class="text-xs uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400 mb-1">Projects</dt>
-          <dd class="text-3xl font-semibold tabular-nums text-gray-900 dark:text-white">10+</dd>
-        </div>
-        <div>
-          <dt class="text-xs uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400 mb-1">Industries</dt>
-          <dd class="text-3xl font-semibold tabular-nums text-gray-900 dark:text-white">4</dd>
-        </div>
-      </dl>
-    </div>
+      <!-- Diagrama “Sistemas conectados” -->
+      <div class="lg:col-span-7">
+        <app-systems-diagram [selected]="selected()" [onSelect]="selectNode" />
 
-    <!-- Stack tecnológico -->
-    <div class="mt-20 pt-8 border-t border-gray-200 dark:border-gray-800">
-      <p class="eyebrow">Main stack</p>
-      <ul class="flex flex-wrap gap-x-6 gap-y-2 text-sm text-gray-600 dark:text-gray-300">
-        @for (tech of techStack; track tech) {
-          <li>{{ tech }}</li>
-        }
-      </ul>
+        <!-- Selector rápido de tecnologías -->
+        <div class="mt-3 flex flex-wrap items-center gap-2">
+          <span class="text-xs text-landing-muted mr-1">Highlight by tech:</span>
+          @for (tech of quickTechs; track tech) {
+          <button type="button" (click)="selectTech(tech)" [attr.aria-pressed]="isTechActive(tech)"
+            class="rounded-md border px-2.5 py-1 text-xs font-medium transition-colors"
+            [class.border-landing-accent]="isTechActive(tech)" [class.text-landing-accent]="isTechActive(tech)"
+            [class.border-landing-border]="!isTechActive(tech)" [class.text-landing-muted]="!isTechActive(tech)"
+            [class.hover:border-landing-accent]="!isTechActive(tech)"
+            [class.hover:text-landing-accent]="!isTechActive(tech)">
+            {{ tech }}
+          </button>
+          }
+        </div>
+
+        <!-- Panel de resultados (aria-live anuncia el cambio) -->
+        <div class="mt-4 min-h-[3.5rem]" aria-live="polite">
+          @if (selected()) {
+          <p class="text-sm text-landing-muted">
+            <span class="text-landing-text font-medium">{{ selectedLabel() }}</span>
+            · {{ matchedProjects().length }}
+            {{ matchedProjects().length === 1 ? 'project uses' : 'projects use' }}:
+          </p>
+          <ul class="mt-2 flex flex-wrap gap-2">
+            @for (project of matchedProjects(); track project.id) {
+            <li>
+              <a [href]="'#project-' + project.id"
+                class="inline-flex items-center gap-1.5 rounded-md border border-landing-accent/60 px-2.5 py-1 text-xs font-medium
+                           text-landing-accent hover:text-landing-accent-hover hover:border-landing-accent-hover transition-colors">
+                {{ project.title }}
+              </a>
+            </li>
+            }
+          </ul>
+          } @else {
+          <p class="text-sm text-landing-muted">
+            Select a node to highlight its connections and see which projects use that technology.
+          </p>
+          }
+        </div>
+
+        <!-- Stack principal -->
+        <div class="mt-8 pt-6 border-t border-landing-border">
+          <p class="text-sm text-landing-text font-medium mb-2">Main stack</p>
+          <ul class="flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-landing-muted">
+            @for (tech of ['Angular', 'Vue.js', 'TypeScript', 'Node.js', 'PHP/Laravel', 'Docker', 'PostgreSQL', 'AWS'];
+            track tech) {
+            <li>{{ tech }}</li>
+            }
+          </ul>
+        </div>
+      </div>
     </div>
   </div>
 </section>

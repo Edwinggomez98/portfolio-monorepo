@@ -1,0 +1,41 @@
+<div class="rounded-xl border border-landing-border bg-landing-surface p-3 sm:p-4">
+  <!-- aria-live: anuncia el resultado de seleccionar un nodo -->
+  <div class="flex items-center justify-between gap-3 mb-2 px-1">
+    <span class="text-xs font-medium text-landing-muted">Systems connected</span>
+    <button type="button" (click)="clearSelection()" [disabled]="!selected" class="text-xs font-medium text-landing-accent hover:text-landing-accent-hover
+             underline underline-offset-4 transition-colors disabled:opacity-40 disabled:pointer-events-none">
+      Show all
+    </button>
+  </div>
+
+  @for (layout of layouts; track layout.id) {
+  <svg [attr.viewBox]="layout.viewBox" role="group"
+    aria-label="Systems diagram: Frontend, API, Queues, Database and Legacy systems. Select a node to highlight its connections and the projects that use that technology."
+    [class]="layout.wrapperClass + ' w-full h-auto block select-none'">
+    <!-- Aristas (debajo de los nodos) -->
+    @for (edge of layout.edges; track edge.key) {
+    <line [attr.x1]="edge.x1" [attr.y1]="edge.y1" [attr.x2]="edge.x2" [attr.y2]="edge.y2"
+      stroke-width="2" [attr.stroke-width]="layout.id === 'mobile' ? 2.5 : 2" [attr.stroke]="isEdgeActive(edge) ? '#A78BFA' : '#34264D'"
+      [attr.stroke-opacity]="selected && !isEdgeActive(edge) ? 0.35 : 1" stroke-linecap="round"
+      class="transition-all duration-200" aria-hidden="true" />
+    }
+
+    <!-- Nodos -->
+    @for (node of layout.nodes; track node.id) {
+    <foreignObject [attr.x]="node.x" [attr.y]="node.y" [attr.width]="node.width" [attr.height]="node.height"
+      class="overflow-visible">
+      <button type="button" (click)="onSelect(node.id)" [attr.aria-pressed]="isNodeActive(node.id)" [attr.aria-label]="labels[node.id] + ' — show connected projects'"
+        class="w-full h-full rounded-lg border-2 px-3 text-left transition-colors duration-200
+                 font-landing-body font-semibold text-[15px] sm:text-sm leading-tight
+                 focus-visible:outline focus-visible:outline-2 focus-visible:outline-landing-accent focus-visible:outline-offset-2" [class.border-landing-accent]="isNodeActive(node.id)"
+        [class.bg-landing-surface-2]="isNodeActive(node.id)" [class.text-white]="isNodeActive(node.id)"
+        [class.border-landing-border]="!isNodeActive(node.id)" [class.bg-landing-bg]="!isNodeActive(node.id)"
+        [class.text-landing-text]="!isNodeActive(node.id)" [class.hover:border-landing-accent]="!isNodeActive(node.id)">
+        <span class="block text-xs font-normal text-landing-muted">{{ node.id === 'legacy' ? 'external' : 'system' }}</span>
+        <span class="block">{{ labels[node.id] }}</span>
+      </button>
+    </foreignObject>
+    }
+  </svg>
+  }
+</div>

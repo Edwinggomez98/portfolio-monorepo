@@ -1,56 +1,41 @@
-<section id="experience"
-  class="py-20 bg-surface dark:bg-darkbg transition-colors duration-300">
-  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+<section id="experience" class="py-20 sm:py-24 border-t border-landing-border">
+  <div class="max-w-6xl mx-auto px-4 sm:px-6">
 
-    <!-- Encabezado de sección -->
-    <div class="max-w-2xl mb-12">
-      <p class="eyebrow">Professional journey</p>
+    <div class="max-w-2xl">
       <h2 class="section-title">Work Experience</h2>
-      <p class="mt-3 text-gray-600 dark:text-gray-400">
-        4 years of experience since 2022 building digital solutions across Real Estate, Fintech, ERP and Web3 sectors.
+      <p class="mt-3 text-landing-muted">
+        4 years of experience since 2022 building digital solutions across Real Estate, Fintech, ERP and
+        Web3 sectors.
       </p>
     </div>
 
-    <!-- Timeline -->
-    <div class="flex flex-col">
-      @for (exp of experiences; track exp.company; let idx = $index) {
-        <article class="relative pl-6 pb-12 border-l border-gray-200 dark:border-gray-800 last:pb-0">
-          <!-- Punto del timeline -->
-          <span class="absolute -left-[5px] top-1.5 w-2.5 h-2.5 rounded-full
-                       bg-gray-400 dark:bg-gray-600" aria-hidden="true"></span>
-
-          <header class="mb-4">
-            <div class="flex flex-wrap items-center gap-2 mb-2">
-              <span class="tag">{{ typeLabels[exp.type] }}</span>
-              @if (exp.current) {
-                <span class="tag text-emerald-700 dark:text-emerald-400">Current</span>
-              }
-            </div>
-            <h3 class="text-xl font-semibold text-gray-900 dark:text-white">{{ exp.role }}</h3>
-            <p class="text-sm text-gray-600 dark:text-gray-400">
-              {{ exp.company }} · <span class="tabular">{{ exp.period }}</span>
-            </p>
-          </header>
-
-          <!-- Proyectos -->
-          <ul class="flex flex-col divide-y divide-gray-200 dark:divide-gray-800 border-t border-gray-200 dark:border-gray-800">
-            @for (project of exp.projects; track project.name) {
-              <li class="py-4">
-                <p class="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
-                  {{ project.name }}
-                </p>
-                <p class="text-sm text-gray-600 dark:text-gray-400 leading-relaxed mb-2">
-                  {{ project.description }}
-                </p>
-                <div class="flex flex-wrap gap-1.5">
-                  @for (tag of project.tags; track tag) {
-                    <span class="tag">{{ tag }}</span>
-                  }
-                </div>
-              </li>
+    <div class="mt-10 flex flex-col gap-10">
+      @for (exp of experiences; track exp.company) {
+      <article class="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 border-t border-landing-border pt-6">
+        <header class="md:col-span-4">
+          <div class="flex flex-wrap items-center gap-2 mb-2">
+            <span class="text-xs text-landing-muted tabular">{{ exp.period }}</span>
+            @if (exp.current) {
+            <span class="text-xs font-medium text-landing-warn">Current role</span>
             }
-          </ul>
-        </article>
+          </div>
+          <h3 class="font-landing-display text-xl font-semibold text-landing-text">{{ exp.role }}</h3>
+          <p class="mt-1 text-sm text-landing-muted">{{ exp.company }}</p>
+        </header>
+
+        <ul class="md:col-span-8 flex flex-col divide-y divide-landing-border border-y border-landing-border">
+          @for (project of exp.projects; track project.name) {
+          <li class="py-3 flex flex-col sm:flex-row sm:items-baseline gap-2 sm:gap-4">
+            <p class="text-sm font-medium text-landing-text sm:w-48 shrink-0">{{ project.name }}</p>
+            <ul class="flex flex-wrap gap-1.5">
+              @for (tag of project.tags; track tag) {
+              <li class="tag">{{ tag }}</li>
+              }
+            </ul>
+          </li>
+          }
+        </ul>
+      </article>
       }
     </div>
   </div>
