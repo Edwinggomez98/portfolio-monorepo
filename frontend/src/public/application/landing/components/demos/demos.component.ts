@@ -50,7 +50,7 @@ export class DemosComponent {
       title: 'Quote Generator',
       description:
         'Generate professional quotes with reactive state management and one-click PDF download.',
-      imageUrl: '/assets/demos/cotizador.png',
+      imageUrl: '/assets/demos/cotizador-preview.png',
       link: '/cotizador',
       external: false,
       tags: ['NgRx Store', 'jsPDF', 'Angular 19'],
