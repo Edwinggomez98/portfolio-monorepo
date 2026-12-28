@@ -138,7 +138,7 @@ export class ProjectsSliderComponent {
       category: 'Frontend',
       placeholderColor: 'from-cyan-400 to-cyan-600',
       tags: ['JavaScript', 'Zendesk SDK', 'REST APIs'],
-      imageUrl: 'https://via.placeholder.com/800x450/06B6D4/FFFFFF?text=Zendesk+Apps',
+      imageUrl: '/assets/zendesk-integrations.jpg',
     },
     {
       id: 6,
