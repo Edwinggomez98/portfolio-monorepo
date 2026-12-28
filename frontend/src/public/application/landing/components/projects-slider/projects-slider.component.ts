@@ -46,6 +46,17 @@ const ERP_MIDDLEWARE_IMAGES = [
   '/assets/08-precios.png',
 ];
 
+const MVSCVR_IMAGES = [
+  '/assets/mvscvr-01-onboarding.png',
+  '/assets/mvscvr-02-inicio.png',
+  '/assets/mvscvr-03-finanzas.png',
+  '/assets/mvscvr-04-servicios.png',
+  '/assets/mvscvr-05-producto.png',
+  '/assets/mvscvr-06-comunidad.png',
+  '/assets/mvscvr-07-perfil.png',
+  '/assets/mvscvr-08-pago.png',
+];
+
 @Component({
   selector: 'app-projects-slider',
   standalone: true,
@@ -124,12 +135,13 @@ export class ProjectsSliderComponent {
     },
     {
       id: 8,
-      title: 'MVPScvr',
+      title: 'MVSCVR',
       description: 'Prototipo móvil de billetera y marketplace, sin backend ni pagos reales.',
       category: 'Frontend',
       placeholderColor: 'from-teal-400 to-teal-600',
       tags: ['React 19', 'TypeScript', 'Zustand', 'Tailwind'],
-      imageUrl: 'https://via.placeholder.com/800x450/14B8A6/FFFFFF?text=MVPScvr',
+      imageUrl: MVSCVR_IMAGES[0],
+      gallery: MVSCVR_IMAGES,
     },
     {
       id: 9,
