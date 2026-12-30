@@ -5,7 +5,7 @@
   "rewrites": [
     // F1-03: ERP en mismo origen — /api/erp/* va al backend (Render) antes del SPA.
     // Reemplazar <RENDER_URL> con la URL del backend en Render (sin /api al final).
-    { "source": "/api/erp/:path*", "destination": "https://<RENDER_URL>/:path*" },
+    { "source": "/api/erp/:path*", "destination": "https://portfolio-api-dzjw.onrender.com/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "headers": [

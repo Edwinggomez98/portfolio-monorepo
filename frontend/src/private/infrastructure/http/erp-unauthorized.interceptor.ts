@@ -2,7 +2,7 @@ import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
 import { Observable, throwError } from 'rxjs';
-import { catchError, switchMap, tap } from 'rxjs/operators';
+import { catchError, finalize, shareReplay, switchMap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ErpAuthService } from '../services/erp-auth.service';
 
@@ -14,6 +14,10 @@ const EXCLUDED_PATHS = [
   '/erp/auth/logout',
   '/erp/auth/refresh',
 ];
+
+// Single-flight del refresh: a nivel de módulo para compartirlo entre todas
+// las peticiones concurrentes (varios 401 a la vez → 1 solo POST /refresh).
+let refreshInFlight: Observable<{ ok: boolean }> | null = null;
 
 /**
  * Interceptor de respuestas del ERP (/api/erp/*).
@@ -36,9 +40,6 @@ export const erpUnauthorizedInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(ErpAuthService);
   const router = inject(Router);
 
-  // Single-flight del refresh: compartido entre peticiones concurrentes.
-  let refreshInFlight: Observable<{ ok: boolean }> | null = null;
-
   const isExcluded = EXCLUDED_PATHS.some((path) => req.url.includes(path));
 
   return next(req).pipe(
@@ -55,18 +56,18 @@ export const erpUnauthorizedInterceptor: HttpInterceptorFn = (req, next) => {
       // Iniciar (o reusar) el refresh en vuelo.
       if (!refreshInFlight) {
         refreshInFlight = auth.refresh().pipe(
-          tap(() => { refreshInFlight = null; }),
-          catchError((err) => {
-            refreshInFlight = null;
-            return throwError(() => err);
-          }),
+          finalize(() => { refreshInFlight = null; }),
+          shareReplay(1),
         );
       }
 
       return refreshInFlight.pipe(
-        switchMap(() => next(req)), // reintentar la petición original una vez
-        catchError((refreshErr) => {
-          // Refresh falló: cerrar sesión y redirigir.
+        switchMap((result) => {
+          if (result.ok) {
+            // Éxito: reintentar la petición original una sola vez.
+            return next(req);
+          }
+          // Refresh fallido (401/409/red): cerrar sesión y redirigir.
           auth.clearSession();
           if (!router.url.startsWith('/erp/login')) {
             void router.navigate(['/erp/login'], {
@@ -74,7 +75,7 @@ export const erpUnauthorizedInterceptor: HttpInterceptorFn = (req, next) => {
               replaceUrl: true,
             });
           }
-          return throwError(() => refreshErr);
+          return throwError(() => error);
         }),
       );
     }),

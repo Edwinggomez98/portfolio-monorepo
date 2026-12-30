@@ -21,29 +21,44 @@ const PORT = 3999;
 let passed = 0;
 
 // ── Cookie jar mínima (sin dependencias) ──────────────────────────────────
-const cookieJar = {};
+// El script intercala peticiones como admin y como seller (F1-07: sin Bearer).
+// Cada rol tiene su propio cookie jar; `anon` va vacío (para comprobar 401).
+const jars = { admin: {}, seller: {}, anon: {} };
 
-function setCookiesFromResponse(res) {
+function setCookiesFromResponse(res, jar) {
   const setCookie = res.headers['set-cookie'];
   if (!setCookie) return;
   const headers = Array.isArray(setCookie) ? setCookie : [setCookie];
   for (const header of headers) {
     const match = header.match(/^([^=]+)=([^;]*);?/);
     if (match) {
-      cookieJar[match[1].trim()] = match[2];
+      jar[match[1].trim()] = match[2];
     }
   }
 }
 
-function cookieHeader() {
-  const entries = Object.entries(cookieJar);
+function cookieHeader(jar = jars.admin) {
+  const entries = Object.entries(jar).filter(([, value]) => value !== '');
   return entries.length ? entries.map(([k, v]) => `${k}=${v}`).join('; ') : undefined;
 }
 
-function csrfToken() {
-  const isSecure = process.env.NODE_ENV === 'production';
-  const name = isSecure ? '__Host-erp_csrf' : 'erp_csrf';
-  return cookieJar[name];
+function csrfCookieName() {
+  return process.env.NODE_ENV === 'production' ? '__Host-erp_csrf' : 'erp_csrf';
+}
+
+function csrfToken(jar = jars.admin) {
+  return jar[csrfCookieName()];
+}
+
+/** Cabeceras que autentican una petición como un rol (cookie + X-CSRF-Token). */
+function as(role) {
+  const jar = jars[role];
+  const headers = {};
+  const cookie = cookieHeader(jar);
+  if (cookie) headers.Cookie = cookie;
+  const csrf = csrfToken(jar);
+  if (csrf) headers['X-CSRF-Token'] = csrf;
+  return headers;
 }
 
 function setupEnv() {
@@ -145,9 +160,11 @@ function installPgMem() {
   return { db, adapter };
 }
 
-function request(method, url, body, headers = {}) {
+function request(method, url, body, headers = {}, jar = jars.admin) {
   const payload = body ? JSON.stringify(body) : null;
   const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
+  const cookie = cookieHeader(jar);
+  const csrf = csrfToken(jar);
   const opts = {
     method,
     path: url,
@@ -156,8 +173,8 @@ function request(method, url, body, headers = {}) {
     headers: {
       'Content-Type': 'application/json',
       'Origin': 'http://localhost:4200',
-      ...(cookieHeader() ? { 'Cookie': cookieHeader() } : {}),
-      ...(isMutating && csrfToken() ? { 'X-CSRF-Token': csrfToken() } : {}),
+      ...(cookie ? { 'Cookie': cookie } : {}),
+      ...(isMutating && csrf ? { 'X-CSRF-Token': csrf } : {}),
       ...(payload ? { 'Content-Length': Buffer.byteLength(payload) } : {}),
       ...headers,
     },
@@ -167,7 +184,7 @@ function request(method, url, body, headers = {}) {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
-        setCookiesFromResponse(res);
+        setCookiesFromResponse(res, jar);
         const text = Buffer.concat(chunks).toString('utf8');
         let json = null;
         try {
@@ -185,9 +202,11 @@ function request(method, url, body, headers = {}) {
 }
 
 /** Igual que `request` pero devuelve el buffer crudo (descarga de plantillas). */
-function requestRaw(method, url, body, headers = {}) {
+function requestRaw(method, url, body, headers = {}, jar = jars.admin) {
   const payload = body ? JSON.stringify(body) : null;
   const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
+  const cookie = cookieHeader(jar);
+  const csrf = csrfToken(jar);
   const opts = {
     method,
     path: url,
@@ -195,8 +214,8 @@ function requestRaw(method, url, body, headers = {}) {
     port: PORT,
     headers: {
       'Origin': 'http://localhost:4200',
-      ...(cookieHeader() ? { 'Cookie': cookieHeader() } : {}),
-      ...(isMutating && csrfToken() ? { 'X-CSRF-Token': csrfToken() } : {}),
+      ...(cookie ? { 'Cookie': cookie } : {}),
+      ...(isMutating && csrf ? { 'X-CSRF-Token': csrf } : {}),
       ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
       ...headers,
     },
@@ -206,7 +225,7 @@ function requestRaw(method, url, body, headers = {}) {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
-        setCookiesFromResponse(res);
+        setCookiesFromResponse(res, jar);
         resolve({ status: res.statusCode, headers: res.headers, buffer: Buffer.concat(chunks) });
       });
 
@@ -260,42 +279,42 @@ const bearer = () => ({});
     const seededAgain = await resetSvc.reset();
     assert(seededAgain.ok === true && seededAgain.summary.products === 5, 'reset #2 idempotente OK');
 
-    // 3) Login
+    // 3) Login (F1-07: cookies por rol; cada jar recibe solo las cookies de su sesión)
     const loginAdmin = await request('POST', '/api/erp/auth/login', {
       email: 'admin@erp.demo',
       password: 'j3kl12j53425a',
-    });
+    }, {}, jars.admin);
     assert(loginAdmin.status === 200, 'login admin OK (cookies establecidas)');
     assert(loginAdmin.body.user.role === 'admin', 'rol admin correcto');
-    // Las cookies viajan automáticamente en las siguientes peticiones (cookieHeader).
+    // Las cookies viajan automáticamente en las siguientes peticiones del rol.
 
     const loginSeller = await request('POST', '/api/erp/auth/login', {
       email: 'seller@erp.demo',
       password: 'j3kl12j53425a',
-    });
+    }, {}, jars.seller);
     assert(loginSeller.status === 200 && loginSeller.body.user.role === 'seller', 'login seller OK');
 
     const me = await request('GET', '/api/erp/auth/me', null, bearer());
-    assert(me.status === 200 && me.body.user.role === 'admin', '/erp/auth/me devuelve usuario autenticado');
-    const adminId = me.body.user.id;
+    assert(me.status === 200 && me.body.role === 'admin', '/erp/auth/me devuelve usuario autenticado');
+    const adminId = me.body.id;
 
     const badLogin = await request('POST', '/api/erp/auth/login', {
       email: 'admin@erp.demo',
       password: 'incorrecta',
-    });
+    }, {}, jars.anon);
     assert(badLogin.status === 401, 'login con contraseña incorrecta → 401');
 
-    const noAuth = await request('GET', '/api/erp/products');
+    const noAuth = await request('GET', '/api/erp/products', null, as('anon'), jars.anon);
     assert(noAuth.status === 401, 'endpoint ERP sin token → 401');
 
     // 4) RBAC: seller no crea productos, no ve facturas/auditoría
     const sellerCreate = await request('POST', '/api/erp/products', {
       sku: 'SELL-1', name: 'No permitido', priceCents: 100, stock: 1,
-    }, bearer());
+    }, as('seller'));
     assert(sellerCreate.status === 403, 'seller no puede crear productos → 403');
-    const sellerInv = await request('GET', '/api/erp/invoices', null, bearer());
+    const sellerInv = await request('GET', '/api/erp/invoices', null, as('seller'));
     assert(sellerInv.status === 403, 'seller no puede ver facturas → 403');
-    const sellerAudit = await request('GET', '/api/erp/audit', null, bearer());
+    const sellerAudit = await request('GET', '/api/erp/audit', null, as('seller'));
     assert(sellerAudit.status === 403, 'seller no puede ver auditoría → 403');
 
     // 5) Productos: seed 5, listado paginado, crear con stock inicial y movimiento IN real
@@ -385,14 +404,14 @@ const bearer = () => ({});
     const order = await request('POST', '/api/erp/orders', {
       customerName: 'Cliente Y',
       lines: [{ productId: created.body.id, qty: 2 }],
-    }, bearer());
+    }, as('seller'));
     assert(order.status === 201 && order.body.status === 'PENDING', 'seller crea pedido PENDING');
     assert(order.body.totalCents === 10000, 'total calculado (2 × 5000)');
 
     const afterOrder = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer());
     assert(afterOrder.body.stock === 5, 'stock descontado (7 - 2 = 5)');
 
-    const orderMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer());
+    const orderMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, as('seller'));
     assert(
       orderMoves.status === 200 &&
       orderMoves.body.some((m) => m.type === 'OUT' && m.qty === 2 && m.refOrderId === order.body.id),
@@ -400,7 +419,7 @@ const bearer = () => ({});
     );
 
     // 8) Transiciones: solo admin, máquina de estados, factura atómica
-    const sellerTransition = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, bearer());
+    const sellerTransition = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, as('seller'));
     assert(sellerTransition.status === 403, 'seller no puede cambiar estado → 403');
 
     const invalid = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'SHIPPED' }, bearer());
@@ -418,12 +437,12 @@ const bearer = () => ({});
       'impuestos calculados (16%) y totales congelados',
     );
 
-    const sellerInvoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer());
+    const sellerInvoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, as('seller'));
     assert(sellerInvoice.status === 403, 'seller no puede ver la factura del pedido → 403');
 
     const adminInvoices = await request('GET', '/api/erp/invoices', null, bearer());
     assert(adminInvoices.status === 200 && adminInvoices.body.length === 1 && adminInvoices.body[0].number === 1, 'admin lista facturas');
-    const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body[0].id}`, null, bearer());
+    const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body[0].id}`, null, as('seller'));
     assert(sellerInvoiceById.status === 403, 'seller no puede ver factura por id → 403');
 
     const refunded = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'REFUNDED' }, bearer());
@@ -667,9 +686,9 @@ const bearer = () => ({});
       wake.status === 200 && wake.body.ok === true && typeof wake.body.instanceId === 'string' && wake.body.instanceId.length > 0,
       'auth/wake expone instanceId para detectar reinicios del backend',
     );
-    const meInvalid = await request('GET', '/api/erp/auth/me', null, { Authorization: 'Bearer token.invalido' });
+    const meInvalid = await request('GET', '/api/erp/auth/me', null, { ...as('anon'), Authorization: 'Bearer token.invalido' }, jars.anon);
     assert(meInvalid.status === 401, 'auth/me con token inválido → 401 (auth check del guard)');
-    const meNoToken = await request('GET', '/api/erp/auth/me');
+    const meNoToken = await request('GET', '/api/erp/auth/me', null, as('anon'), jars.anon);
     assert(meNoToken.status === 401, 'auth/me sin token → 401');
     const meValid = await request('GET', '/api/erp/auth/me', null, bearer());
     assert(
@@ -695,7 +714,7 @@ const bearer = () => ({});
         'sin REDIS_URL el reporte marca la cola como no distribuida',
       );
     }
-    const redundancySeller = await request('GET', '/api/erp/health/redundancy', null, bearer());
+    const redundancySeller = await request('GET', '/api/erp/health/redundancy', null, as('seller'));
     assert(redundancySeller.status === 403, 'health/redundancy restringido a admin → 403');
 
     // 15) Importación masiva de productos (XLSX/CSV): plantilla, validación y job asíncrono
@@ -714,12 +733,12 @@ const bearer = () => ({});
       'plantilla CSV alternativa incluye cabeceras esperadas',
     );
 
-    const sellerTemplate = await request('GET', '/api/erp/products/bulk/jobs', null, bearer());
+    const sellerTemplate = await request('GET', '/api/erp/products/bulk/jobs', null, as('seller'));
     assert(sellerTemplate.status === 200 && Array.isArray(sellerTemplate.body), 'seller puede consultar sus jobs de importación');
 
     const sellerBulk = await request('POST', '/api/erp/products/bulk', {
       rows: [{ sku: 'BULK-S', name: 'No permitido', priceCents: 100, stock: 1 }],
-    }, bearer());
+    }, as('seller'));
     assert(sellerBulk.status === 403, 'seller no puede importar productos en lote → 403');
 
     const bulkValidate = await request('POST', '/api/erp/products/bulk/validate', {
@@ -976,6 +995,119 @@ const bearer = () => ({});
       const sq = await request('GET', '/api/saved-quotes', null, { 'X-API-Key': 'test-api-key' });
       assert(sq.status === 200 && Array.isArray(sq.body), 'H4: GET /api/saved-quotes → 200 en BD vacía (migración 006)');
     }
+
+    // 17) Fase 1: sesión con cookies httpOnly, CSRF, refresh rotativo y logout.
+    //     (Al final del script: el logout revoca la sesión admin que ya no se necesita.)
+    const adminJar = jars.admin;
+    const loginSetCookie = (loginAdmin.headers['set-cookie'] || []).join('\n');
+    assert(
+      !!adminJar.erp_access && !!adminJar.erp_refresh && !!adminJar.erp_csrf,
+      'F1-01: login emite cookies de access, refresh y CSRF',
+    );
+    assert(
+      /erp_access=[^;]+;[^\n]*HttpOnly/i.test(loginSetCookie) &&
+        /erp_refresh=[^;]+;[^\n]*HttpOnly/i.test(loginSetCookie) &&
+        !/erp_csrf=[^;]+;[^\n]*HttpOnly/i.test(loginSetCookie),
+      'F1-01: access y refresh son HttpOnly (CSRF no)',
+    );
+    assert(
+      /erp_refresh=[^;]+;[^\n]*Path=\/api\/erp\/auth/i.test(loginSetCookie),
+      'F1-01: cookie de refresh limitada a Path=/api/erp/auth',
+    );
+    assert(!('accessToken' in loginAdmin.body), 'F1-07: el login no devuelve accessToken en el cuerpo');
+
+    // F1-07: con ERP_AUTH_BEARER_ENABLED=false el token en Bearer no autentica.
+    const bearerRetired = await request(
+      'GET',
+      '/api/erp/auth/me',
+      null,
+      { Cookie: '', Authorization: `Bearer ${adminJar.erp_access}` },
+      jars.anon,
+    );
+    assert(bearerRetired.status === 401, 'F1-07: Bearer → 401 con ERP_AUTH_BEARER_ENABLED=false');
+
+    // F1-02: CSRF en mutaciones del ERP.
+    const validProduct = { sku: 'CSRF-1', name: 'CSRF', priceCents: 100, stock: 1 };
+    const noCsrfHeader = await request('POST', '/api/erp/products', validProduct, { 'X-CSRF-Token': '' });
+    assert(noCsrfHeader.status === 403, 'F1-02: POST sin X-CSRF-Token → 403');
+    const wrongCsrf = await request('POST', '/api/erp/products', validProduct, { 'X-CSRF-Token': 'invalido' });
+    assert(wrongCsrf.status === 403, 'F1-02: POST con X-CSRF-Token inválido → 403');
+    const foreignCsrf = await request('POST', '/api/erp/products', validProduct, {
+      'X-CSRF-Token': jars.seller.erp_csrf,
+    });
+    assert(foreignCsrf.status === 403, 'F1-02: POST con el CSRF de otra sesión → 403');
+    const foreignOrigin = await request('POST', '/api/erp/products', validProduct, {
+      Origin: 'https://evil.example',
+    });
+    assert(foreignOrigin.status === 403, 'F1-02: POST con Origin ajeno → 403');
+    const getNoCsrf = await request('GET', '/api/erp/products', null, { 'X-CSRF-Token': '' });
+    assert(getNoCsrf.status === 200, 'F1-02: GET sigue funcionando sin CSRF');
+    const publicPost = await request(
+      'POST',
+      '/api/saved-quotes',
+      {
+        quoteNumber: 'QT-VERIFY-F1',
+        subtotal: 100,
+        taxRate: 16,
+        total: 116,
+        currency: 'USD',
+        itemsSnapshot: [{ description: 'iPhone', quantity: 1, unitPrice: 100, total: 100 }],
+      },
+      { 'X-API-Key': 'test-api-key' },
+      jars.anon,
+    );
+    assert(publicPost.status === 201, 'F1-02: la API pública (saved-quotes) no se ve afectada por el CSRF');
+
+    // F1-05: refresh rotativo.
+    const oldRefresh = adminJar.erp_refresh;
+    const oldAccess = adminJar.erp_access;
+    const csrfBeforeRefresh = adminJar.erp_csrf;
+    const rotated = await request('POST', '/api/erp/auth/refresh', {}, {}, jars.admin);
+    assert(
+      rotated.status === 200 && !!adminJar.erp_refresh && adminJar.erp_refresh !== oldRefresh,
+      'F1-05: refresh rota el token y emite nuevas cookies',
+    );
+    const afterRefresh = await request('GET', '/api/erp/auth/me', null, bearer());
+    assert(afterRefresh.status === 200 && afterRefresh.body.role === 'admin', 'F1-05: el access nuevo es válido');
+
+    // Reutilizar el refresh anterior dentro de la ventana de gracia (10 s) → 409 RACE
+    // y la sesión NO se revoca (el token rotado sigue funcionando).
+    const raceRes = await request(
+      'POST',
+      '/api/erp/auth/refresh',
+      {},
+      {
+        Cookie: `erp_access=${oldAccess}; erp_refresh=${oldRefresh}`,
+        'X-CSRF-Token': csrfBeforeRefresh,
+      },
+      jars.anon,
+    );
+    assert(raceRes.status === 409, 'F1-05: token anterior dentro de 10 s → 409 RACE');
+    const stillAlive = await request('POST', '/api/erp/auth/refresh', {}, {}, jars.admin);
+    assert(stillAlive.status === 200, 'F1-05: el RACE no revoca la sesión (el token vigente sigue valiendo)');
+
+    // Logout (F1-01/F1-07): 204, borra cookies y revoca la sesión.
+    const refreshBeforeLogout = adminJar.erp_refresh;
+    const csrfBeforeLogout = adminJar.erp_csrf;
+    const logoutRes = await request('POST', '/api/erp/auth/logout', {}, {}, jars.admin);
+    const logoutSetCookie = (logoutRes.headers['set-cookie'] || []).join('\n');
+    assert(
+      logoutRes.status === 204 && (logoutSetCookie.match(/Max-Age=0/gi) || []).length === 3,
+      'F1-01/F1-07: logout → 204 y borra las 3 cookies',
+    );
+    const refreshAfterLogout = await request(
+      'POST',
+      '/api/erp/auth/refresh',
+      {},
+      {
+        Cookie: `erp_refresh=${refreshBeforeLogout}`,
+        'X-CSRF-Token': csrfBeforeLogout,
+      },
+      jars.anon,
+    );
+    assert(refreshAfterLogout.status === 401, 'F1-01: tras logout el refresh token queda revocado (401)');
+    const meAfterLogout = await request('GET', '/api/erp/auth/me', null, as('anon'), jars.anon);
+    assert(meAfterLogout.status === 401, 'F1-01: sin cookies tras logout /me → 401');
 
     console.log(`\n✅ Verificación ERP completa: ${passed} checks pasaron.`);
   } finally {

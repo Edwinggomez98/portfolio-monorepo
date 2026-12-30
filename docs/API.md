@@ -8,12 +8,29 @@ Documentación interactiva (desarrollo): `http://localhost:3000/api/docs` (Swagg
 
 ## Autenticación
 
-| Tipo | Header | Uso |
+| Tipo | Credencial | Uso |
 |---|---|---|
 | API key | `X-API-Key: <API_KEY>` | Rutas del portfolio fuera de `/api/erp` (devices, saved-quotes, etc.). |
-| JWT del ERP | `Authorization: Bearer <accessToken>` | Todas las rutas `/api/erp/*` excepto login y credenciales demo. |
+| Sesión ERP | Cookies httpOnly same-origin | Todas las rutas `/api/erp/*` excepto login y credenciales demo. |
 
-> El prefijo `/api/erp` está exento del `ApiKeyGuard` global porque el ERP tiene su propia auth JWT. No requiere `X-API-Key`.
+> El prefijo `/api/erp` está exento del `ApiKeyGuard` global porque el ERP tiene su propia sesión. No requiere `X-API-Key`.
+
+La sesión viaja en cookies (Fase 1: sin tokens en `localStorage`):
+
+| Cookie (producción) | HttpOnly | Path | Vida |
+|---|---|---|---|
+| `__Host-erp_access` | Sí | `/` | 15 min |
+| `__Secure-erp_refresh` | Sí | `/api/erp/auth` | 7 días |
+| `__Host-erp_csrf` | No | `/` | 7 días |
+
+En desarrollo HTTP (sin TLS) los mismos nombres sin prefijo: `erp_access`, `erp_refresh`, `erp_csrf`. Todas con `SameSite=Lax` y sin `Domain`; en producción además `Secure`. El backend (`ErpAuthGuard`) lee la cookie de access. La cabecera `Authorization: Bearer` solo se acepta si `ERP_AUTH_BEARER_ENABLED=true` (por defecto `false`, retirada en F1-07).
+
+**CSRF:** toda mutación (`POST`, `PATCH`, `PUT`, `DELETE`) bajo `/api/erp/*` requiere:
+
+- `Origin` exacto en la lista de `CORS_ORIGIN` (sin comodines de Vercel).
+- Cabecera `X-CSRF-Token` = `HMAC-SHA256(ERP_CSRF_SECRET, sid)`, que coincide con la cookie CSRF (no httpOnly). El frontend la envía con `withXsrfConfiguration`.
+
+`GET`/`HEAD`/`OPTIONS` no requieren CSRF. Las peticiones con `Bearer` quedan exentas. `POST /api/erp/auth/login` solo comprueba `Origin`.
 
 Los roles son `admin` y `seller`. El backend valida el rol en cada request con `@Roles('admin')` donde aplica; el frontend solo oculta acciones como UX.
 
@@ -22,12 +39,12 @@ Los roles son `admin` y `seller`. El backend valida el rol en cada request con `
 | Status | Cuándo |
 |---|---|
 | `400 Bad Request` | DTO inválido (`class-validator`, campos desconocidos rechazados por `forbidNonWhitelisted`). |
-| `401 Unauthorized` | Falta token, token expirado/inválido o credenciales incorrectas. |
-| `403 Forbidden` | Rol insuficiente (p. ej. seller en facturas/auditoría/transiciones). |
+| `401 Unauthorized` | Sin sesión (falta cookie), sesión expirada/inválida o credenciales incorrectas. |
+| `403 Forbidden` | Rol insuficiente (p. ej. seller en facturas/auditoría/transiciones), CSRF ausente/inválido u `Origin` no permitido. |
 | `404 Not Found` | Producto, pedido o factura inexistente. |
-| `409 Conflict` | Stock insuficiente (`details: { productId, requested, available }`), SKU duplicado o factura duplicada. |
-| `422 Unprocessable Entity` | Transición de estado inválida (`details: { from, to }`). |
-| `429 Too Many Requests` | Rate limit: login 10 req/min; global 60 req/min. |
+| `409 Conflict` | Stock insuficiente (`details: { productId, requested, available }`), SKU duplicado, factura duplicada o `RACE` en `POST /auth/refresh`. |
+| `422 Unprocessable Entity` | Transición de estado inválida (`details: { from, to }`); misma `Idempotency-Key` con otro cuerpo. |
+| `429 Too Many Requests` | Rate limit: login 10 req/min por IP y 30 req/min por cuenta; refresh 30 req/min; global 60 req/min. |
 
 Formato típico de error de dominio:
 
@@ -59,9 +76,8 @@ curl http://localhost:3000/api/erp/auth/wake
 { "ok": true, "instanceId": "1234-ab12cd", "startedAt": "2026-12-26T10:00:00.000Z" }
 ```
 
-`instanceId` cambia en cada arranque del backend: el frontend lo guarda al
-hacer login y lo compara en el arranque de la app y en las navegaciones para
-detectar un reinicio/redeploy y re-validar el token contra `/erp/auth/me`.
+`instanceId` cambia en cada arranque del backend y es informativo; la identidad de la sesión
+se resuelve siempre contra `GET /api/erp/auth/me` (auth check con cookie httpOnly).
 
 ### `GET /api/erp/auth/demo-credentials` — Público
 
@@ -81,35 +97,54 @@ curl http://localhost:3000/api/erp/auth/demo-credentials
 
 Con `DEMO_MODE=false` devuelve `{ "demoMode": false }` sin credenciales.
 
-### `POST /api/erp/auth/login` — Público · 10 req/min
+### `POST /api/erp/auth/login` — Público · 10 req/min por IP + 30 req/min por cuenta
 
 Acepta email completo o usuario (parte local del email, p. ej. `admin` o `seller`).
+Establece las cookies httpOnly (`access`, `refresh`, `csrf`).
 
 ```bash
-curl -X POST http://localhost:3000/api/erp/auth/login \
+curl -i -c cookies.txt -X POST http://localhost:3000/api/erp/auth/login \
   -H "Content-Type: application/json" \
   -d '{"email":"admin","password":"j3kl12j53425o"}'
 ```
 
 ```json
 {
-  "accessToken": "<jwt>",
-  "role": "admin",
-  "email": "admin@erp.demo",
+  "sid": "<uuid de la sesión>",
+  "user": { "id": 1, "email": "admin@erp.demo", "role": "admin" },
   "demoMode": true
 }
 ```
 
+El cuerpo no contiene `accessToken`: el token viaja solo en la cookie httpOnly.
+
+### `POST /api/erp/auth/refresh` — Público (cookie de refresh) · 30 req/min
+
+Rota el refresh token dentro de una transacción (`SELECT ... FOR UPDATE`) y emite cookies nuevas.
+
+| Respuesta | Significado |
+|---|---|
+| `200` | Rotación correcta: cookies nuevas (`access`, `refresh`, `csrf`). |
+| `401` | Sesión inexistente, revocada, caducada o refresh token reutilizado (que además revoca la sesión). |
+| `409` | `RACE`: el token anterior se reenvió dentro de la ventana de gracia de 10 s; el cliente repite la petición. |
+
+### `POST /api/erp/auth/logout` — Público (cookies) · CSRF si hay sesión
+
+Revoca la sesión actual (el refresh deja de valer al instante; un access ya emitido puede
+seguir valiendo hasta 15 min) y borra las cookies. Responde `204 No Content`.
+
 ### `GET /api/erp/auth/me` — Autenticado
 
-Devuelve `{ id, email, role }` del token actual. Es el **auth check** del
-frontend: el guard de rutas del ERP lo llama en cada navegación protegida y,
-si responde `401` (token expirado o backend reiniciado con otra config), el
-frontend **limpia el token** (`erp_access_token`, `erp_user`,
-`erp_backend_instance`) y redirige a `/erp/login?reason=session_expired`.
-Lo mismo hace el interceptor `erpUnauthorizedInterceptor` ante cualquier `401`
-de `/api/erp/*` (excluyendo los endpoints públicos de auth y `/me`):
-la sesión inválida nunca queda guardada en el navegador.
+Devuelve `{ id, email, role }` de la sesión actual. Es la **única fuente de identidad**
+del frontend: el guard de rutas y `ErpAuthService.validateSession()` lo consultan y guardan
+el resultado en un signal.
+
+- `401` → sesión inválida o caducada: el frontend limpia el usuario y redirige a
+  `/erp/login?reason=session_expired`.
+- Error de red o `503` → **no** cierra la sesión.
+- El interceptor `erpUnauthorizedInterceptor` ante un `401` de `/api/erp/*` (excluidos los
+  endpoints públicos de auth) hace un único `POST /auth/refresh` compartido (single-flight),
+  repite la petición original una sola vez y, si el refresh falla, cierra la sesión y redirige.
 
 ---
 
@@ -151,9 +186,9 @@ Reglas de la importación:
 ### Crear producto
 
 ```bash
-curl -X POST http://localhost:3000/api/erp/products \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -b cookies.txt -X POST http://localhost:3000/api/erp/products \
   -H "Content-Type: application/json" \
+  -H "X-CSRF-Token: $CSRF_TOKEN" \
   -d '{
     "sku": "TEST-100",
     "name": "Producto Test",
@@ -171,9 +206,9 @@ curl -X POST http://localhost:3000/api/erp/products \
 ### Ajustar stock
 
 ```bash
-curl -X POST http://localhost:3000/api/erp/products/1/stock \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -b cookies.txt -X POST http://localhost:3000/api/erp/products/1/stock \
   -H "Content-Type: application/json" \
+  -H "X-CSRF-Token: $CSRF_TOKEN" \
   -d '{"type":"IN","qty":5,"reason":"Reposición proveedor"}'
 ```
 
@@ -213,9 +248,9 @@ curl -X POST http://localhost:3000/api/erp/products/1/stock \
 ### Crear pedido
 
 ```bash
-curl -X POST http://localhost:3000/api/erp/orders \
-  -H "Authorization: Bearer $SELLER_TOKEN" \
+curl -b cookies.txt -X POST http://localhost:3000/api/erp/orders \
   -H "Content-Type: application/json" \
+  -H "X-CSRF-Token: $CSRF_TOKEN" \
   -d '{
     "customerName": "Cliente Demo SAS",
     "lines": [
@@ -264,11 +299,14 @@ SHIPPED, CANCELLED, REFUNDED → (final)
 ```
 
 ```bash
-curl -X POST http://localhost:3000/api/erp/orders/3/status \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+curl -b cookies.txt -X POST http://localhost:3000/api/erp/orders/3/status \
   -H "Content-Type: application/json" \
+  -H "X-CSRF-Token: $CSRF_TOKEN" \
   -d '{"status":"PAID"}'
 ```
+
+> Los ejemplos usan `-b cookies.txt` (cookie jar del login) y `X-CSRF-Token` con el valor de
+> la cookie CSRF (`erp_csrf` en desarrollo, `__Host-erp_csrf` en producción).
 
 - `PENDING → PAID`: emite factura con número consecutivo dentro de la misma transacción.
 - `PENDING → CANCELLED`: repone stock y registra movimiento `IN` por cada línea.

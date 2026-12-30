@@ -16,3 +16,6 @@ services:
         value: true
       - key: CORS_ALLOW_VERCEL
         value: true
+      # F1-07: sesión por cookies httpOnly; Bearer retirado en producción.
+      - key: ERP_AUTH_BEARER_ENABLED
+        value: "false"

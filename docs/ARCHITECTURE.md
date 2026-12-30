@@ -13,7 +13,7 @@ Documento de referencia técnica del ERP del portfolio. La especificación funci
 
 ```mermaid
 flowchart LR
-    UI["Frontend Angular 19<br/>public + private/erp"] -->|HTTP + JWT Bearer| API["NestJS API<br/>/api/erp/*"]
+    UI["Frontend Angular 19<br/>public + private/erp"] -->|HTTP + cookies httpOnly same-origin| API["NestJS API<br/>/api/erp/*"]
     UI -->|HTTP + X-API-Key| PUB["API pública<br/>landing / quote / devices"]
     API --> AUTH["ErpAuthGuard + @Roles"]
     AUTH --> CTRL["Controllers ERP"]
@@ -213,7 +213,7 @@ frontend/src/
 ```
 
 - Login con email o usuario: `TypeOrmUserRepository.findByLogin` busca por email completo o por la parte local (`admin`, `seller`).
-- Estado con **Angular Signals**; formularios con `FormsModule`; HTTP con `HttpClient` y `Authorization: Bearer`.
+- Estado con **Angular Signals**; formularios con `FormsModule`; HTTP con `HttpClient` y cookies httpOnly same-origin (sin tokens en `localStorage`; `withXsrfConfiguration` añade `X-CSRF-Token`).
 - La factura imprimible (`/erp/invoices/:id/print`) carga factura + pedido, oculta la barra de acciones con `print:hidden` y ofrece `window.print()` y descarga PDF con `jsPDF` (import dinámico para no cargarlo en el bundle inicial).
 - El frontend nunca decide permisos: oculta acciones por rol por UX, pero el backend valida rol y propiedad en cada request.
 
@@ -226,15 +226,17 @@ frontend/src/
 | Credenciales hardcodeadas | Se leen de `.env` (`DEMO_PASSWORD`, `ERP_JWT_SECRET`); nunca en código. `.env` ignorado por git. |
 | Contraseñas en texto plano | `bcryptjs` (hash en `erp_users.password_hash`), incluidos usuarios demo. |
 | SQL injection | TypeORM + consultas parametrizadas (`$1`, `$2`), sin concatenar input. |
-| JWT sin expiración | `ERP_JWT_SECRET` obligatorio; TTL `ERP_JWT_TTL` (default `1h`; para producción real bajar a 15m + refresh). |
+| JWT sin expiración | `ERP_JWT_SECRET` obligatorio; access de 15 min (`__Host-erp_access`, httpOnly) + refresh rotativo de 7 días (`__Secure-erp_refresh`) con hash SHA-256 en `erp_sessions`, `iss`/`aud` verificados y revocación por reutilización. |
 | Rutas sin autorización | `ErpAuthGuard` + `@Roles('admin')` en productos mutables, transiciones, facturas, auditoría y reset. |
-| Fuerza bruta en login | `@Throttle` 10 req/min en `/api/erp/auth/login` + `ThrottlerGuard` global 60 req/min. |
+| Fuerza bruta en login | `@Throttle` 10 req/min por IP + límite de 30 req/min por cuenta normalizada + `ThrottlerGuard` global 60 req/min. |
+| CSRF | `ErpCsrfGuard` en POST/PATCH/PUT/DELETE de `/api/erp/*`: `Origin` exacto de `CORS_ORIGIN` + `X-CSRF-Token` = `HMAC-SHA256(ERP_CSRF_SECRET, sid)` (timing-safe). |
+| IP real tras proxy | `trust proxy` por número de saltos (`TRUST_PROXY_HOPS`), nunca `true`. |
 | CORS abierto | Lista blanca explícita `CORS_ORIGIN` (y previews `*.vercel.app` solo si `CORS_ALLOW_VERCEL=true`). |
 | `DROP DATABASE` accidental | El reset solo hace `TRUNCATE` + seed; guardrails en servicio y job. |
-| Secretos en logs | Logger de Nest y auditoría no registran tokens ni contraseñas. |
+| Secretos en logs | Logger de Nest y auditoría no registran tokens, cookies ni contraseñas. |
 | Demo expuesta en producción | `/api/erp/auth/demo-credentials` solo devuelve datos si `DEMO_MODE=true` y `DEMO_PASSWORD` está definido; el login no renderiza el bloque si `demoMode=false`. |
 
-Notas de evolución: el token se guarda en `localStorage` para simplificar la demo; en producción se recomienda cookie `httpOnly` + `SameSite` o refresh token rotativo. El usuario `seller` no ve finanzas, auditoría ni facturas.
+Notas de evolución: el access token vive solo en la cookie httpOnly (15 min) y el refresh rota en cada uso; en producción (`NODE_ENV=production`) las cookies llevan `Secure`, prefijos `__Host-`/`__Secure-` y `Bearer` queda deshabilitado (`ERP_AUTH_BEARER_ENABLED=false`). Claves legacy: al arrancar, el frontend borra una vez las claves `erp_*` antiguas de `localStorage`. El usuario `seller` no ve finanzas, auditoría ni facturas.
 
 ---
 
@@ -259,7 +261,7 @@ Los endpoints también se pueden explorar con Swagger en `http://localhost:3000/
 7. **¿Dónde viven las credenciales demo?** En variables de entorno; el repositorio solo tiene `.env.example` y el login las muestra únicamente con `DEMO_MODE=true`.
 8. **¿Qué pasa si dos usuarios compran el último ítem?** El segundo espera el lock, lee stock 0 y recibe `409 Conflict` con detalle `requested/available`.
 9. **¿Cómo auditas quién emitió una factura?** La transición a `PAID` registra `ORDER_STATUS` e `INVOICE_ISSUE` con el `userId` del admin autenticado en `erp_audit_log`.
-10. **¿Siguiente iteración?** Refresh token/cookie httpOnly, pruebas frontend e2e, backup lógico automático a storage, CI/CD y métricas/reportes.
+10. **¿Siguiente iteración?** Pruebas unitarias y e2e, backup verificado, paginación de pedidos/facturas/auditoría y métricas/reportes.
 
 ---
 

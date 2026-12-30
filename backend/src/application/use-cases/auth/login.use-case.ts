@@ -55,8 +55,9 @@ export class LoginUseCase {
     const expiresAt = addDays(new Date(), SESSION_TTL_DAYS);
 
     // Crear la sesión en BD (fuera de transacción de negocio; el login no
-    // modifica otros datos). Si falla, no se emiten cookies.
-    await this.sessions.createSession({ userId: user.id, refreshHash, expiresAt });
+    // modifica otros datos). Si falla, no se emiten cookies. El id de la fila
+    // es el mismo `sid` que viaja en el JWT y en el refresh token.
+    await this.sessions.createSession({ id: sid, userId: user.id, refreshHash, expiresAt });
 
     const accessToken = await this.tokens.sign({
       sub: user.id,

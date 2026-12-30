@@ -134,35 +134,35 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
 
 **Objetivo:** que CI detecte lo que `pg-mem` oculta. **DoD:** CI verde con Postgres y Redis reales; H1 y H3–H7 cerrados.
 
-- [ ] **F0-01 · Verificación contra infraestructura real** — M · Riesgo medio · Dep: —
+- [x] **F0-01 · Verificación contra infraestructura real** — M · Riesgo medio · Dep: —
   - **Descripción:** extraer de `BE/main.ts` una función `configureApp(app)` a `BE/app.setup.ts` (prefijo, helmet, pipes, filtro, CORS, body parser) y usarla también en `scripts/verify-erp.js`. Con `VERIFY_DB=postgres`, no instalar `pg-mem` y respetar `DB_*` y `REDIS_URL`. Añadir `verify:erp:pg`.
   - **Aceptación:** `verify:erp` mantiene 94 checks; `verify:erp:pg` arranca contra una BD vacía y lista los fallos reales.
   - **Prompt:** «Crea `configureApp` compartida por main.ts y verify-erp.js, y el modo VERIFY_DB=postgres sin pg-mem. No cambies comportamiento HTTP ni ocultes los checks que fallen.»
-- [ ] **F0-02 · Auditoría con BullMQ (H1)** — S · Riesgo bajo · Dep: F0-01
+- [x] **F0-02 · Auditoría con BullMQ (H1)** — S · Riesgo bajo · Dep: F0-01
   - **Descripción:** en `adapters/output/queue/bullmq-queue.adapter.ts`, normalizar `jobId` cambiando `:` por `-`; así también salen las filas antiguas. En `MOD/erp-audit-outbox.repository.ts`, generar `eventId` con `randomUUID()`.
   - **Aceptación:** con Redis, crear un pedido deja `sent_at` no nulo y una sola fila `ORDER_CREATE` en menos de 10 s; una fila antigua con `:` también se procesa.
   - **Prompt:** «Corrige el jobId con ':' que BullMQ rechaza, en el adaptador y en newEventId. Añade a verify un check con Redis que espere ORDER_CREATE en erp_audit_log.»
-- [ ] **F0-03 · Esquema solo por migraciones (H4, H5)** — M · Riesgo medio · Dep: F0-01
+- [x] **F0-03 · Esquema solo por migraciones (H4, H5)** — M · Riesgo medio · Dep: F0-01
   - **Descripción:** migración `1798761600006` con `CREATE TABLE IF NOT EXISTS` para `devices` y `saved_quotes`, copiando sus entidades y usando `gen_random_uuid()`. `synchronize` pasa a ser `DB_SYNCHRONIZE === 'true'` en todos los entornos.
   - **Aceptación:** en BD vacía con `NODE_ENV=production`, `GET /api/devices` da 200; en una BD existente no se pierden filas.
   - **Prompt:** «Añade la migración idempotente de devices y saved_quotes y haz synchronize opt-in. No toques controladores ni servicios públicos. Registra gen_random_uuid en pg-mem.»
-- [ ] **F0-04 · Idempotencia concurrente (H3)** — M · Riesgo alto · Dep: F0-01
+- [x] **F0-04 · Idempotencia concurrente (H3)** — M · Riesgo alto · Dep: F0-01
   - **Descripción:** en `PER/repositories/erp-order.repository.ts`, dejar que el `23505` revierta la transacción y leer el pedido ganador **fuera** de ella. Migración `1798761600007`: `request_hash`. Misma clave con otro cuerpo → 422. En `ERPUI/orders`, crear un UUID al abrir el formulario y reutilizarlo en los reintentos.
   - **Aceptación:** 6 POST simultáneos → seis 201 con el mismo `id`, un pedido y un descuento de stock.
   - **Prompt:** «Aplica §5.3. Captura el unique violation fuera de dataSource.transaction. Añade el test de 6 peticiones concurrentes en modo Postgres y envía Idempotency-Key desde Angular.»
-- [ ] **F0-05 · Importación atómica y reintentable (H6)** — M · Riesgo alto · Dep: F0-01
+- [x] **F0-05 · Importación atómica y reintentable (H6)** — M · Riesgo alto · Dep: F0-01
   - **Descripción:** en `MOD/erp-products.bulk.service.ts`, `all_or_nothing` usa una sola llamada a `bulkCreate` (ya es una transacción); `valid_only` sigue por chunks. Un error técnico deja `PENDING` y relanza; `FAILED` queda para validación o último intento. En el repositorio de importación, usar `ON CONFLICT DO NOTHING RETURNING`.
   - **Aceptación:** un fallo en el segundo chunk deja 0 productos en `all_or_nothing`; el reintento termina `DONE`; un SKU concurrente cuenta como `skipped`.
   - **Prompt:** «Haz all_or_nothing realmente atómico y permite que BullMQ reintente errores técnicos. Pasa el número de intento al handler ampliando JobQueue. Sustituye el reintento fila a fila por ON CONFLICT.»
-- [ ] **F0-06 · Contrato de la API pública** — S · Riesgo bajo · Dep: F0-03
+- [x] **F0-06 · Contrato de la API pública** — S · Riesgo bajo · Dep: F0-03
   - **Descripción:** crear `scripts/verify-public-api.js` para `devices`, `types`, `brands` y `saved-quotes`: estado, forma del JSON, 401 sin clave y 429. No llamar a `/devices/sync`, que usa un servicio externo.
   - **Aceptación:** pasa sin modificar los módulos `devices` ni `saved-quotes`.
   - **Prompt:** «Escribe tests de contrato de la API pública actual. Si algo parece mejorable, anótalo, pero no cambies su código.»
-- [ ] **F0-07 · Retirar la clave versionada (H7)** `[REVISIÓN HUMANA]` — S · Riesgo medio · Dep: —
+- [ ] **F0-07 · Retirar la clave versionada (H7)** `[REVISIÓN HUMANA]` — S · Riesgo medio · Dep: — · _código hecho (environment.ts fuera de git, set-env lo regenera); pendiente: rotar API_KEY en Render y Vercel (persona)_
   - **Descripción:** `git rm --cached` de `FE/environments/environment.ts`; `set-env.js` lo genera si falta, también en modo prod. La persona rota `API_KEY` en Render y Vercel a la vez. No reescribir el historial: basta con rotar.
   - **Aceptación:** un clon limpio compila con `API_URL` y `API_KEY`; la clave antigua da 401.
   - **Prompt:** «Deja de versionar environment.ts y haz que set-env.js lo cree si falta. No imprimas claves ni rotes nada.»
-- [ ] **F0-08 · CI (H9)** — M · Riesgo bajo · Dep: F0-01 a F0-07
+- [x] **F0-08 · CI (H9)** — M · Riesgo bajo · Dep: F0-01 a F0-07
   - **Descripción:** `.github/workflows/ci.yml` con Node 22 según §9.1; `.eslintrc.js` y script `lint:ci` sin `--fix`. El frontend instala con `--legacy-peer-deps`, igual que Vercel.
   - **Aceptación:** un PR ejecuta lint, build y verify en ambos modos; un test roto bloquea el merge.
   - **Prompt:** «Crea el workflow de §9.1 con servicios postgres:16 y redis:7. Usa permisos contents: read y claves ficticias. No reformatees el repo entero.»
@@ -171,31 +171,31 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
 
 **Objetivo:** ningún token accesible desde JavaScript. **DoD:** login, renovación y logout funcionan en Chrome, Firefox y Safari; H2, H8 y H13 cerrados.
 
-- [ ] **F1-01 · Cookies y sesiones en backend** — L · Riesgo alto · Dep: F0-08
+- [x] **F1-01 · Cookies y sesiones en backend** — L · Riesgo alto · Dep: F0-08
   - **Descripción:** migración `1798761600008` (§5.1), puerto `SessionRepository` y su adaptador. Login crea la sesión y emite las cookies de §5.2; JWT con `iss`, `aud` y `sid`. `ErpAuthGuard` acepta cookie y, si `ERP_AUTH_BEARER_ENABLED=true`, Bearer. Añadir `POST /auth/logout` y la tabla al reset.
   - **Aceptación:** cookie correcta → 200; `aud` incorrecto → 401; logout revoca la sesión; el modo Bearer sigue pasando verify.
   - **Prompt:** «Implementa §5.1 y §5.2 salvo refresh. El dominio y la aplicación no importan Nest HTTP ni TypeORM; las cookies se escriben en el controlador. Mantén Bearer tras el flag.»
-- [ ] **F1-02 · CSRF** — M · Riesgo alto · Dep: F1-01
+- [x] **F1-02 · CSRF** — M · Riesgo alto · Dep: F1-01
   - **Descripción:** guard para `POST/PATCH/PUT/DELETE` de `/api/erp`: `Origin` exacto en `CORS_ORIGIN` (sin el comodín de Vercel) y cabecera `X-CSRF-Token` según §5.2. Login solo comprueba `Origin`. Las peticiones Bearer quedan exentas.
   - **Aceptación:** sin token, con token de otra sesión o con origen ajeno → 403; `GET` no cambia; la API pública no se ve afectada.
   - **Prompt:** «Crea ErpCsrfGuard con HMAC ligado a sid y comparación timing-safe. Cubre los 5 casos de aceptación. No lo registres para devices ni saved-quotes.»
-- [ ] **F1-03 · Mismo origen** `[REVISIÓN HUMANA]` — S · Riesgo medio · Dep: F1-01
+- [ ] **F1-03 · Mismo origen** `[REVISIÓN HUMANA]` — S · Riesgo medio · Dep: F1-01 · _código hecho (rewrite, proxy, erpApiUrl, no-store); pendiente: sustituir `<RENDER_URL>` en frontend/vercel.json (persona)_
   - **Descripción:** en `frontend/vercel.json`, rewrite `/api/erp/:path*` **antes** del comodín SPA. Dev: `proxy.conf.json` hacia `localhost:3000`. Añadir `erpApiUrl: '/api'` en `set-env.js`; `apiUrl` no cambia. El backend responde `Cache-Control: no-store` en `/api/erp`. La persona aporta la URL de Render.
   - **Aceptación:** `Set-Cookie` llega al dominio de Vercel; la landing sigue llamando a `apiUrl`; una importación de 12 MB funciona a través del rewrite. Si no, dividir la subida en lotes.
   - **Prompt:** «Configura el proxy same-origin solo para /api/erp en Vercel y ng serve, y añade erpApiUrl. No cambies las llamadas de landing ni cotizador.»
-- [ ] **F1-04 · Frontend sin `localStorage` (H13)** — M · Riesgo alto · Dep: F1-02, F1-03
+- [x] **F1-04 · Frontend sin `localStorage` (H13)** — M · Riesgo alto · Dep: F1-02, F1-03
   - **Descripción:** en `FE/private/infrastructure`, los servicios usan `erpApiUrl`, sin `authHeaders()`. `ErpAuthService` guarda el usuario en un signal cargado desde `/me`. Quitar la lógica de `instanceId` y el inicializador de `app.config.ts`. Usar `withXsrfConfiguration`. Borrar una vez las claves `erp_*` antiguas. Solo un 401 cierra sesión.
   - **Aceptación:** `localStorage` no contiene token ni usuario; recargar mantiene la sesión; un 503 o corte de red no la cierra; la landing no llama a `/api/erp`.
   - **Prompt:** «Migra la sesión Angular a cookies same-origin. /me es la única fuente de identidad. Distingue 401 de error de red en guard, servicio e interceptor.»
-- [ ] **F1-05 · Refresh rotativo** — L · Riesgo alto · Dep: F1-04
+- [x] **F1-05 · Refresh rotativo** — L · Riesgo alto · Dep: F1-04
   - **Descripción:** `POST /auth/refresh` con el algoritmo de §5.2. El interceptor hace un único refresh compartido y repite la petición una vez.
   - **Aceptación:** 5 respuestas 401 simultáneas generan 1 refresh; dos pestañas no cierran la sesión; reutilizar un token antiguo tras 10 s revoca la sesión.
   - **Prompt:** «Implementa la rotación de §5.2. La revocación por reutilización debe hacer commit antes de responder 401. En Angular usa single-flight y un máximo de un reintento.»
-- [ ] **F1-06 · Rate limit por cliente real (H8)** — S · Riesgo medio · Dep: F1-03
+- [x] **F1-06 · Rate limit por cliente real (H8)** — S · Riesgo medio · Dep: F1-03
   - **Descripción:** `trust proxy` desde `TRUST_PROXY_HOPS`; medir en staging los saltos directos y vía Vercel. Añadir en login un límite de 30/min por cuenta, porque `X-Forwarded-For` puede falsificarse.
   - **Aceptación:** dos IP tienen contadores distintos; falsear la cabecera no evita el límite por cuenta.
   - **Prompt:** «Configura trust proxy por número de saltos, nunca true, y un throttle de login por cuenta normalizada además del de IP. Añade tests de ambos.»
-- [ ] **F1-07 · Retirar Bearer** — S · Riesgo medio · Dep: F1-05, F1-06
+- [x] **F1-07 · Retirar Bearer** — S · Riesgo medio · Dep: F1-05, F1-06
   - **Descripción:** `verify-erp.js` pasa a usar cookies y CSRF; login deja de devolver `accessToken`; el flag queda en `false` en producción. Actualizar `ERP.md` §6–7, `docs/API.md` y `docs/ARCHITECTURE.md`.
   - **Aceptación:** Bearer → 401 con el flag apagado; todos los checks pasan con cookies.
   - **Prompt:** «Cambia verify a un cookie jar con CSRF, elimina accessToken del cuerpo y sincroniza la documentación.»

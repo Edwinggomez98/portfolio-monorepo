@@ -108,14 +108,23 @@ export class ErpAuthService {
       );
   }
 
-  /** Rotación de refresh token: llama a /auth/refresh (la cookie httpOnly viaja sola). */
+  /**
+   * Rotación de refresh token: llama a /auth/refresh (la cookie httpOnly viaja sola).
+   * Un 409 (RACE: dos peticiones simultáneas) se reintenta una sola vez.
+   */
   refresh(): Observable<{ ok: boolean }> {
-    return this.http
-      .post<{ ok: boolean }>(`${this.apiUrl}/refresh`, {})
-      .pipe(
+    const attempt = (retriesLeft: number): Observable<{ ok: boolean }> =>
+      this.http.post<{ ok: boolean }>(`${this.apiUrl}/refresh`, {}).pipe(
         map(() => ({ ok: true } as const)),
-        catchError(() => of({ ok: false } as const)),
+        catchError((err: unknown) => {
+          const status = err instanceof HttpErrorResponse ? err.status : 0;
+          if (status === 409 && retriesLeft > 0) {
+            return attempt(retriesLeft - 1);
+          }
+          return of({ ok: false } as const);
+        }),
       );
+    return attempt(1);
   }
 
   /** Logout: llama a /auth/logout y limpia el signal de usuario. */

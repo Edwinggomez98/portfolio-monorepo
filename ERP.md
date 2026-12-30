@@ -141,7 +141,11 @@ Nunca hagas `DELETE` físico de un producto con ventas asociadas. Usa soft delet
 | Credenciales hardcodeadas | Usa `.env` + `DEMO_MODE`. Ver §7. |
 | Contraseñas en texto plano | bcrypt/argon2 siempre, incluso para la demo. |
 | SQL injection | Usa el ORM o consultas parametrizadas. Cero concatenación. |
-| JWT sin expiración | Access token corto (15 min) + refresh. |
+| JWT sin expiración | Implementado: access token de 15 min en cookie httpOnly (`__Host-erp_access`) + refresh rotativo de 7 días (`__Secure-erp_refresh`, hash SHA-256 en `erp_sessions`). |
+| Tokens accesibles desde JavaScript | Implementado: ningún token se guarda en `localStorage`; el frontend obtiene la identidad de `/api/erp/auth/me`. Al arrancar borra una vez las claves `erp_*` antiguas. |
+| CSRF | Implementado (`ErpCsrfGuard`): `Origin` exacto en `CORS_ORIGIN` y `X-CSRF-Token` = HMAC-SHA256(`ERP_CSRF_SECRET`, `sid`) en toda mutación de `/api/erp/*`. |
+| Sesión no revocable | Implementado: `POST /api/erp/auth/logout` revoca la sesión; reutilizar un refresh token antiguo revoca la sesión y la rotación es atómica (`SELECT ... FOR UPDATE`). |
+| IP real tras proxy | `trust proxy` por número de saltos (`TRUST_PROXY_HOPS`), nunca `true`, más límite de login por cuenta. |
 | CORS abierto | Lista blanca explícita del dominio del frontend. |
 | Endpoints sin autorización | Middleware de auth y middleware de rol por ruta. Verifica en el servidor, no en el cliente. |
 | Datos de otros usuarios | Aunque sea demo, filtra por `user_id`/`tenant` si aplica. |
@@ -151,10 +155,11 @@ Nunca hagas `DELETE` físico de un producto con ventas asociadas. Usa soft delet
 
 ### Middleware mínimo obligatorio
 
-- `requireAuth` — valida sesión/JWT.
+- `requireAuth` — valida sesión/JWT (`ErpAuthGuard`: cookie httpOnly, `iss`/`aud` verificados y revocación en `erp_sessions`).
 - `requireRole('admin')` — protege rutas de finanzas, auditoría y configuración.
-- `validate(schema)` — valida body/query con Zod o Pydantic.
-- `rateLimit` — al menos en `/login` (ej. 5 intentos/min por IP).
+- `validate(schema)` — valida body/query con DTOs + `class-validator`.
+- `rateLimit` — al menos en `/login` (10 req/min por IP + 30 req/min por cuenta).
+- `csrf` — `Origin` exacto + `X-CSRF-Token` en mutaciones del ERP.
 
 ---
 
@@ -168,6 +173,11 @@ Nunca hagas `DELETE` físico de un producto con ventas asociadas. Usa soft delet
 DEMO_MODE=true
 DEMO_USER=admin
 DEMO_PASSWORD=j3kl12j53425o
+# Sesión (Fase 1): cookies httpOnly + CSRF. En producción: Bearer deshabilitado.
+ERP_AUTH_ISSUER=erp-portfolio
+ERP_AUTH_AUDIENCE=erp-frontend
+ERP_AUTH_BEARER_ENABLED=false
+ERP_CSRF_SECRET=<valor aleatorio largo>
 ```
 
 ### Comportamiento esperado
@@ -178,7 +188,7 @@ DEMO_PASSWORD=j3kl12j53425o
 - El usuario admin de demo se siembra en el script de seed con contraseña hasheada.
 - **Rendimiento y concurrencia (carga multi-host):** `GET /api/erp/products` está paginado (`limit` 1–200, default 50, `offset`, `search` por SKU/nombre con ILIKE) y devuelve `{ items, total }`; el dashboard usa `GET /api/erp/products/summary` (KPIs calculados en SQL) en lugar de traer el catálogo entero. El pool de `pg` es configurable (`DB_POOL_MAX` default 20, `DB_IDLE_TIMEOUT_MS`, `DB_CONNECTION_TIMEOUT_MS`, `DB_STATEMENT_TIMEOUT_MS`, `DB_QUERY_TIMEOUT_MS` default 15 s) y el rate limit global es configurable (`RATE_LIMIT_MAX`, default 60/min). Las transacciones de pedido (`createAtomically`) y cancelación bloquean todos los productos en un único `SELECT ... FOR UPDATE` ordenado por id, sin N+1, e insertan movimientos e ítems en batch.
 - **Cold start (Render gratuito):** al abrir `/erp/login`, el frontend consulta `GET /api/erp/auth/wake` (público, sin tocar DB) con timeout de 4 s y reintentos cada 4 s. Mientras el backend no responda, el login muestra un loader con 9 mensajes graciosos rotativos (uno cada 7 s). Si en ~90 s no despierta, oculta el loader y muestra el formulario igualmente. Al despertar, carga las credenciales de demo. En el resto de vistas del ERP (dashboard, productos, pedidos, facturas, auditoría y factura imprimible) se muestran skeletons mientras el backend no responde, y un aviso con botón de reintento si la petición falla.
-- **Health check, auth check y reinicio del backend:** `GET /api/erp/health/live` (público, sin DB; `healthCheckPath` en `render.yaml`) es el liveness y `GET /api/erp/auth/wake` devuelve `{ ok, instanceId, startedAt }`. El frontend guarda el `instanceId` al hacer login: en el arranque de la app y en el guard de cada ruta protegida llama a `GET /api/erp/auth/me` (auth check). Si el backend se apaga y arranca de nuevo y el token ya no es válido (`401`), el frontend **limpia el token** (`erp_access_token`, `erp_user`, `erp_backend_instance`) y redirige a `/erp/login?reason=session_expired` con aviso. El interceptor `erpUnauthorizedInterceptor` hace lo mismo ante cualquier `401` de `/api/erp/*` (excluyendo `/erp/auth/login`, `demo-credentials`, `wake` y `me`), así que una sesión inválida nunca queda guardada en el navegador.
+- **Health check, auth check y reinicio del backend:** `GET /api/erp/health/live` (público, sin DB; `healthCheckPath` en `render.yaml`) es el liveness y `GET /api/erp/auth/wake` devuelve `{ ok, instanceId, startedAt }`. El frontend guarda el `instanceId` al hacer login: en el arranque de la app y en el guard de cada ruta protegida llama a `GET /api/erp/auth/me` (auth check). Si responde `401` (sesión caducada o revocada), el frontend limpia el usuario en memoria, redirige a `/erp/login?reason=session_expired` con aviso y el interceptor `erpUnauthorizedInterceptor` intenta un único `POST /api/erp/auth/refresh` (single-flight) antes de cerrar la sesión. Un error de red o `503` **no** cierra la sesión. El `instanceId` es informativo: la identidad sale siempre de `/me` (cookies httpOnly, sin tokens en `localStorage`). |
 
 ### Lo que NO debes hacer
 

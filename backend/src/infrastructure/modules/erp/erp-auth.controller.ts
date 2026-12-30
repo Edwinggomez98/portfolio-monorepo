@@ -8,22 +8,24 @@ import {
   HttpException,
   Post,
   Res,
-  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
+import { createHmac } from 'crypto';
 import { Throttle } from '@nestjs/throttler';
 import { Public } from '../../guards/public.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
+import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case';
 import { RefreshUseCase } from '../../../application/use-cases/auth/refresh.use-case';
 import { buildErpConfig } from '../../config/erp.config';
 import { ErpHealthService } from './erp-health.service';
 import { SESSION_REPOSITORY, SessionRepository } from '../../../application/ports/output/session-repository.port';
+import { TOKEN_SERVICE, TokenService } from '../../../application/ports/output/token-service.port';
 import { Inject } from '@nestjs/common';
 
 const INSTANCE_STARTED_AT = new Date().toISOString();
@@ -64,6 +66,7 @@ export class LoginDto {
 
 @ApiTags('erp/auth')
 @Controller('erp/auth')
+@UseGuards(ErpCsrfGuard)
 export class ErpAuthController {
   private readonly erp;
 
@@ -73,23 +76,28 @@ export class ErpAuthController {
     private readonly config: ConfigService,
     private readonly health: ErpHealthService,
     @Inject(SESSION_REPOSITORY) private readonly sessions: SessionRepository,
+    @Inject(TOKEN_SERVICE) private readonly tokens: TokenService,
   ) {
     this.erp = buildErpConfig(config);
   }
 
-  /** Configuración de cookies (ERP.md §5.2). */
+  /** Nombres de cookie según ERP.md §5.2 (prefijos solo con HTTPS/producción). */
   private cookieNames(): { access: string; refresh: string; csrf: string } {
     const isSecure = process.env.NODE_ENV === 'production';
-    const prefix = isSecure ? '__Host-' : '';
-    const secure = isSecure ? '; Secure' : '';
     return {
-      access: `${prefix}erp_access`,
-      refresh: `${prefix}erp_refresh`,
-      csrf: `${prefix}erp_csrf`,
+      access: isSecure ? '__Host-erp_access' : 'erp_access',
+      refresh: isSecure ? '__Secure-erp_refresh' : 'erp_refresh',
+      csrf: isSecure ? '__Host-erp_csrf' : 'erp_csrf',
     };
   }
 
-  private setAuthCookies(res: Response, accessToken: string, refreshToken: string, csrfToken: string): void {
+  /** CSRF = HMAC-SHA256(ERP_CSRF_SECRET, sid) (ERP.md §5.2). */
+  private csrfFor(sid: string): string {
+    const secret = this.config.get<string>('ERP_CSRF_SECRET') || 'dev-csrf-secret';
+    return createHmac('sha256', secret).update(sid).digest('hex');
+  }
+
+  private setAuthCookies(res: Response, accessToken: string, refreshToken: string, sid: string): void {
     const { access, refresh, csrf } = this.cookieNames();
     const isSecure = process.env.NODE_ENV === 'production';
     const secure = isSecure ? '; Secure' : '';
@@ -97,15 +105,16 @@ export class ErpAuthController {
     const accessMaxAge = 15 * 60; // 15 min
     const refreshMaxAge = 7 * 24 * 60 * 60; // 7 días
     const csrfMaxAge = 7 * 24 * 60 * 60; // 7 días
+    const csrfToken = this.csrfFor(sid);
 
     // __Host-erp_access: HttpOnly, Path=/, 15 min
+    // __Secure-erp_refresh: HttpOnly, Path=/api/erp/auth, 7 días
+    // __Host-erp_csrf: no HttpOnly, Path=/, 7 días (JS lee para X-CSRF-Token)
     res.setHeader(
       'Set-Cookie',
       [
         `${access}=${accessToken}; Path=/; HttpOnly${secure}${sameSite}; Max-Age=${accessMaxAge}`,
-        // __Secure-erp_refresh: HttpOnly, Path=/api/erp/auth, 7 días
         `${refresh}=${refreshToken}; Path=/api/erp/auth; HttpOnly${secure}${sameSite}; Max-Age=${refreshMaxAge}`,
-        // __Host-erp_csrf: no HttpOnly, Path=/, 7 días (JS lee para X-CSRF-Token)
         `${csrf}=${csrfToken}; Path=/${secure}${sameSite}; Max-Age=${csrfMaxAge}`,
       ],
     );
@@ -173,13 +182,8 @@ export class ErpAuthController {
 
     const result = await this.loginUseCase.execute(dto.email, dto.password, this.erp.demoMode);
 
-    // CSRF token = HMAC-SHA256(ERP_CSRF_SECRET, sid)
-    const { createHash } = await import('crypto');
-    const csrfSecret = this.config.get<string>('ERP_CSRF_SECRET') || 'dev-csrf-secret';
-    const csrfToken = createHash('sha256').update(`${csrfSecret}|${result.sid}`).digest('hex');
-
-    // Establecer cookies httpOnly
-    this.setAuthCookies(res, result.accessToken, result.refreshToken, csrfToken);
+    // Establecer cookies httpOnly (CSRF = HMAC(secret, sid) se calcula dentro).
+    this.setAuthCookies(res, result.accessToken, result.refreshToken, result.sid);
 
     // F1-07: el access token viaja SOLO en la cookie httpOnly __Host-erp_access.
     // El cuerpo no contiene accessToken (Bearer retirado).
@@ -220,11 +224,7 @@ export class ErpAuthController {
     }
 
     // Establecer nuevas cookies de acceso y refresh.
-    const { createHash } = await import('crypto');
-    const csrfSecret = this.config.get<string>('ERP_CSRF_SECRET') || 'dev-csrf-secret';
-    const csrfToken = createHash('sha256').update(`${csrfSecret}|${result.sid}`).digest('hex');
-
-    this.setAuthCookies(res, result.accessToken, result.refreshToken, csrfToken);
+    this.setAuthCookies(res, result.accessToken, result.refreshToken, result.sid);
 
     res.json({
       user: { id: result.user.id, email: result.user.email, role: result.user.role },
@@ -232,29 +232,56 @@ export class ErpAuthController {
     });
   }
 
-  private extractRefreshCookie(req: any): string | undefined {
+  private extractRefreshCookie(req: Request): string | undefined {
     const header = req.headers.cookie;
     if (!header) return undefined;
-    const isSecure = process.env.NODE_ENV === 'production';
-    const name = isSecure ? '__Secure-erp_refresh' : 'erp_refresh';
+    const name = this.cookieNames().refresh;
     const match = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
     return match ? match[1] : undefined;
   }
 
+  private extractAccessCookie(req: Request): string | undefined {
+    const header = req.headers.cookie;
+    if (!header) return undefined;
+    const name = this.cookieNames().access;
+    const match = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+    return match ? match[1] : undefined;
+  }
+
+  /**
+   * Logout (ERP.md §5.4: 204). Revoca la sesión actual y limpia las cookies.
+   * Es público para poder limpiar cookies aunque el access haya expirado: el
+   * sid se obtiene del refresh token (prefijo) o, si falta, del access token.
+   */
   @Post('logout')
   @Public()
-  @HttpCode(HttpStatus.OK)
+  @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Logout: revoca la sesión y limpia las cookies' })
-  async logout(@Res() res: Response, @CurrentUser() user: ErpUserContext | undefined) {
-    if (user) {
+  async logout(@Res() res: Response) {
+    const refreshToken = this.extractRefreshCookie(res.req);
+    let sid = refreshToken ? refreshToken.split('.')[0] : undefined;
+
+    if (!sid) {
+      const accessToken = this.extractAccessCookie(res.req);
+      if (accessToken) {
+        try {
+          sid = (await this.tokens.verify(accessToken)).sid;
+        } catch {
+          sid = undefined;
+        }
+      }
+    }
+
+    if (sid) {
       try {
-        await this.sessions.revokeAllSessions(user.id);
+        await this.sessions.revokeSession(sid);
       } catch {
         // El logout nunca falla al usuario aunque la revocación falle.
       }
     }
+
     this.clearAuthCookies(res);
-    res.json({ ok: true });
+    res.status(HttpStatus.NO_CONTENT).send();
   }
 
   @Get('me')

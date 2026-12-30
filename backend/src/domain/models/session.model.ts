@@ -1,4 +1,10 @@
 /**
+ * Ventana de gracia (10 s) para reintento de rotación simultánea (RACE).
+ * ERP.md §5.2: `hash == previous_hash y < 10 s -> RACE`.
+ */
+export const REFRESH_RACE_WINDOW_MS = 10_000;
+
+/**
  * Sesión de usuario del ERP (ERP.md §5.2).
  * Representa una sesión activa: access cookie de corta vida y refresh
  * rotativo de larga vida. No depende de NestJS ni TypeORM.

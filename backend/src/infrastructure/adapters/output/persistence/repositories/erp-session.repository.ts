@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, EntityManager, Repository } from 'typeorm';
-import { randomUUID } from 'crypto';
+import { DataSource, Repository } from 'typeorm';
 import { ErpSessionEntity } from '../entities/erp-session.entity';
-import { SessionRepository } from '../../../../../application/ports/output/session-repository.port';
-import { Session } from '../../../../../domain/models/session.model';
+import {
+  RefreshRotationResult,
+  SessionRepository,
+} from '../../../../../application/ports/output/session-repository.port';
+import { REFRESH_RACE_WINDOW_MS, Session } from '../../../../../domain/models/session.model';
 
 /**
  * Adaptador de SessionRepository sobre Postgres/TypeORM.
@@ -18,18 +20,19 @@ export class TypeOrmSessionRepository implements SessionRepository {
     @InjectRepository(ErpSessionEntity)
     private readonly repo: Repository<ErpSessionEntity>,
     private readonly dataSource: DataSource,
-  ) {}
+  ) { }
 
   async createSession(input: {
+    id: string;
     userId: number;
     refreshHash: string;
     expiresAt: Date;
   }): Promise<{ id: string }> {
-    const id = randomUUID();
     const manager = this.dataSource.manager;
-    await manager.getRepository(ErpSessionEntity).save(
-      manager.getRepository(ErpSessionEntity).create({
-        id,
+    const repository = manager.getRepository(ErpSessionEntity);
+    await repository.save(
+      repository.create({
+        id: input.id,
         userId: input.userId,
         refreshHash: input.refreshHash,
         previousHash: null,
@@ -38,7 +41,7 @@ export class TypeOrmSessionRepository implements SessionRepository {
         revokedAt: null,
       }),
     );
-    return { id };
+    return { id: input.id };
   }
 
   async findSession(sid: string): Promise<Session | null> {
@@ -47,16 +50,45 @@ export class TypeOrmSessionRepository implements SessionRepository {
     return this.toDomain(row);
   }
 
-  async rotateSession(sid: string, newRefreshHash: string): Promise<void> {
-    await this.dataSource.transaction(async (manager) => {
-      const row = await manager.getRepository(ErpSessionEntity).findOneBy({
-        id: sid,
+  async rotateRefresh(
+    sid: string,
+    incomingHash: string,
+    newRefreshHash: string,
+  ): Promise<RefreshRotationResult> {
+    return this.dataSource.transaction(async (manager) => {
+      const repository = manager.getRepository(ErpSessionEntity);
+      const row = await repository.findOne({
+        where: { id: sid },
+        lock: { mode: 'pessimistic_write' },
       });
-      if (!row) return;
-      row.previousHash = row.refreshHash;
-      row.refreshHash = newRefreshHash;
-      row.rotatedAt = new Date();
-      await manager.getRepository(ErpSessionEntity).save(row);
+      const now = new Date();
+
+      if (!row || row.revokedAt !== null || row.expiresAt.getTime() <= now.getTime()) {
+        return { status: 'INVALID' };
+      }
+
+      if (incomingHash === row.refreshHash) {
+        row.previousHash = row.refreshHash;
+        row.refreshHash = newRefreshHash;
+        row.rotatedAt = now;
+        await repository.save(row);
+        return { status: 'OK', userId: row.userId };
+      }
+
+      if (
+        row.previousHash !== null &&
+        incomingHash === row.previousHash &&
+        row.rotatedAt !== null &&
+        now.getTime() - row.rotatedAt.getTime() < REFRESH_RACE_WINDOW_MS
+      ) {
+        return { status: 'RACE' };
+      }
+
+      // Reutilización de un token antiguo o hash no reconocido: revocar y
+      // hacer commit ANTES de responder 401 (plan §5.2).
+      row.revokedAt = now;
+      await repository.save(row);
+      return { status: 'INVALID' };
     });
   }
 
