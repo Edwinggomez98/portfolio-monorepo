@@ -9,6 +9,7 @@ import { Response } from 'express';
 import {
   DomainConflictError,
   DomainNotFoundError,
+  IdempotencyMismatchError,
   InsufficientStockError,
   InvalidOrderTransitionError,
 } from '../../../domain/exceptions/domain.exceptions';
@@ -25,6 +26,7 @@ import {
   InvalidOrderTransitionError,
   DomainNotFoundError,
   DomainConflictError,
+  IdempotencyMismatchError,
 )
 export class ErpDomainErrorFilter implements ExceptionFilter {
   catch(error: unknown, host: ArgumentsHost): void {
@@ -67,6 +69,15 @@ export class ErpDomainErrorFilter implements ExceptionFilter {
       res.status(HttpStatus.CONFLICT).json({
         statusCode: HttpStatus.CONFLICT,
         error: 'Conflict',
+        message: error.message,
+      });
+      return;
+    }
+
+    if (error instanceof IdempotencyMismatchError) {
+      res.status(HttpStatus.UNPROCESSABLE_ENTITY).json({
+        statusCode: HttpStatus.UNPROCESSABLE_ENTITY,
+        error: 'IdempotencyMismatch',
         message: error.message,
       });
       return;

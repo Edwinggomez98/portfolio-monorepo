@@ -66,7 +66,15 @@ export class ErpAuditQueueService implements OnModuleInit, OnModuleDestroy {
 
   /** Relay: empuja los eventos pendientes del outbox a BullMQ. */
   async flush(): Promise<void> {
-    if (this.flushing) return;
+    // Si hay un flush en curso (temporizador o llamada previa) se espera a que
+    // termine en lugar de volver sin hacer nada: llamadas concurrentes (verificación
+    // o kick tras commit) no deben perder el volcado.
+    if (this.flushing) {
+      while (this.flushing) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return;
+    }
     this.flushing = true;
     try {
       const pending = await this.outbox.takePending(100);

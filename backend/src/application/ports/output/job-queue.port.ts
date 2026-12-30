@@ -13,7 +13,7 @@ export interface JobQueue {
   /** true si hay un broker real (Redis) configurado y conectado. */
   readonly isDistributed: boolean;
   /** Registra el handler que procesa un tipo de job (nombre del job). */
-  register(name: string, handler: (payload: Record<string, unknown>) => Promise<void>): void;
+  register(name: string, handler: (payload: Record<string, unknown>, attempt: number) => Promise<void>): void;
   enqueue(name: string, payload: Record<string, unknown>, jobId?: string): Promise<void>;
   /** Métricas básicas para el reporte de salud/redundancia. */
   health(): Promise<QueueHealth>;

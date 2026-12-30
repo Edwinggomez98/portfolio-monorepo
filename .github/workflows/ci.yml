@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (lint, build, verify)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: portfolio_db
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install backend
+        working-directory: backend
+        run: npm ci
+      - name: Lint
+        working-directory: backend
+        run: npm run lint:ci
+      - name: Test
+        working-directory: backend
+        run: npm test -- --passWithNoTests
+      - name: Build
+        working-directory: backend
+        run: npm run build
+      - name: verify:erp (pg-mem)
+        run: node scripts/verify-erp.js
+      - name: verify:erp (Postgres + Redis)
+        env:
+          VERIFY_DB: postgres
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          DB_NAME: portfolio_db
+          REDIS_URL: redis://localhost:6379
+        run: node scripts/verify-erp.js
+      - name: API pública (pg-mem)
+        run: node scripts/verify-public-api.js
+      - name: API pública (Postgres)
+        env:
+          VERIFY_DB: postgres
+          DB_HOST: localhost
+          DB_PORT: 5432
+          DB_USERNAME: postgres
+          DB_PASSWORD: postgres
+          DB_NAME: portfolio_db
+          REDIS_URL: redis://localhost:6379
+        run: node scripts/verify-public-api.js
+
+  frontend:
+    name: Frontend (build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --legacy-peer-deps
+      - run: node scripts/set-env.js --dev
+        env:
+          API_URL: http://localhost:3000/api
+          API_KEY: ci-fake-api-key
+      - run: npm run build
+        env:
+          API_URL: http://localhost:3000/api
+          API_KEY: ci-fake-api-key
+          NG_CLI_ANALYTICS: false

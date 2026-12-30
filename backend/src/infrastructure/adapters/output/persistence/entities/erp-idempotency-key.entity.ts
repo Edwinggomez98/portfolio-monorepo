@@ -15,6 +15,10 @@ export class ErpIdempotencyKeyEntity {
   @Column({ type: 'int', name: 'order_id' })
   orderId: number;
 
+  /** SHA-256 del cuerpo de la petición (F0-04). NULL = fila antigua. */
+  @Column({ type: 'char', length: 64, name: 'request_hash', nullable: true })
+  requestHash: string | null;
+
   @Index()
   @CreateDateColumn({ name: 'created_at' })
   createdAt: Date;

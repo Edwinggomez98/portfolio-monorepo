@@ -28,7 +28,7 @@ export class OrdersUseCase {
     lines: CreateOrderLineInput[];
     createdBy: number;
     taxRateBps: number;
-    idempotency?: { scope: string; key: string };
+    idempotency?: { scope: string; key: string; requestHash?: string };
   }): Promise<Order> {
     return this.orders.createAtomically(input);
   }

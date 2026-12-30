@@ -94,31 +94,11 @@ export class TypeOrmProductImportRepository implements ProductImportRepository {
     if (bySku.size === 0) return;
 
     const toInsert = [...bySku.values()];
-    let inserted: Array<{ id: number; stock: number }>;
-    try {
-      inserted = await this.insertProducts(manager, toInsert);
-    } catch (err) {
-      // Carrera con otra importación/creación: puede ser un unique violation.
-      // Se reintenta fila a fila para no abortar todo el lote.
-      if (this.isUniqueViolation(err)) {
-        inserted = [];
-        for (const row of toInsert) {
-          try {
-            const [one] = await this.insertProducts(manager, [row]);
-            inserted.push(one);
-          } catch (inner) {
-            if (this.isUniqueViolation(inner)) {
-              result.skipped += 1;
-            } else {
-              throw inner;
-            }
-          }
-        }
-      } else {
-        throw err;
-      }
-    }
-
+    // F0-05: ON CONFLICT (sku) DO NOTHING RETURNING → un SKU creado en paralelo
+    // por otra importación/creación no provoca 23505 ni reintento fila a fila;
+    // simplemente no vuelve en RETURNING y se cuenta como skipped.
+    const inserted = await this.insertProducts(manager, toInsert);
+    result.skipped += toInsert.length - inserted.length;
     result.inserted += inserted.length;
 
     const moves = inserted
@@ -138,11 +118,12 @@ export class TypeOrmProductImportRepository implements ProductImportRepository {
     }
   }
 
-  /** INSERT multi-fila con RETURNING id, stock (vía QueryBuilder, portable pg/pg-mem). */
+  /** INSERT multi-fila con ON CONFLICT DO NOTHING RETURNING id, stock (portable pg/pg-mem). */
   private async insertProducts(
     manager: EntityManager,
     rows: ValidatedProductRow[],
   ): Promise<Array<{ id: number; stock: number }>> {
+    if (rows.length === 0) return [];
     const values = rows.map((r) => ({
       sku: r.sku,
       name: r.name,
@@ -156,16 +137,10 @@ export class TypeOrmProductImportRepository implements ProductImportRepository {
       .insert()
       .into(ErpProductEntity)
       .values(values)
+      .orIgnore()
       .returning(['id', 'stock'])
       .execute();
     const raw = (res.raw ?? res.generatedMaps ?? []) as Array<{ id: number | string; stock: number | string }>;
     return raw.map((r) => ({ id: Number(r.id), stock: Number(r.stock) }));
-  }
-
-  private isUniqueViolation(err: unknown): boolean {
-    const e = err as { code?: string; driverError?: { code?: string }; message?: string };
-    const code = e?.code ?? e?.driverError?.code;
-    if (code === '23505') return true;
-    return /duplicate key|unique constraint/i.test(e?.message ?? '');
   }
 }

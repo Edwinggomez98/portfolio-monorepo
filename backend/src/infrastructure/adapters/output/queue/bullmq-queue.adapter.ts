@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Queue, Worker, JobsOptions } from 'bullmq';
 import { JobQueue, QueueHealth } from '../../../../application/ports/output/job-queue.port';
 
-type Handler = (payload: Record<string, unknown>) => Promise<void>;
+type Handler = (payload: Record<string, unknown>, attempt: number) => Promise<void>;
 
 export const ERP_QUEUE_NAME = 'erp-jobs';
 
@@ -54,7 +54,7 @@ export class BullMqQueueAdapter implements JobQueue, OnModuleInit, OnModuleDestr
         if (!handler) {
           throw new Error(`Sin handler para el job "${job.name}"`);
         }
-        await handler(job.data as Record<string, unknown>);
+        await handler(job.data as Record<string, unknown>, (job.attemptsMade ?? 0) + 1);
       },
       {
         connection: this.connection as never,
@@ -103,7 +103,10 @@ export class BullMqQueueAdapter implements JobQueue, OnModuleInit, OnModuleDestr
     await this.queue.add(name, payload, {
       ...this.defaultJobOptions(),
       // jobId idempotente: un reintento del mismo evento no duplica el job.
-      ...(jobId ? { jobId } : {}),
+      // BullMQ rechaza ':' en jobId ("Custom Id cannot contain :"); lo
+      // normalizamos a '-' para que las filas antiguas del outbox (eventId con
+      // ':' generado por versiones previas) también se procesen.
+      ...(jobId ? { jobId: jobId.replace(/:/g, '-') } : {}),
     });
   }
 

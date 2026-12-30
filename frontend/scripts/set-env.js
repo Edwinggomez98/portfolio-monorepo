@@ -4,6 +4,10 @@
  *
  * Dev:  node scripts/set-env.js --dev
  * Prod: node scripts/set-env.js
+ *
+ * F0-07 (H7): environment.ts ya no se versiona; si falta se regenera aquí,
+ * también en modo prod (un clon limpio no lo tiene y un build/dev de Angular
+ * sin --configuration production lo necesita).
  */
 const fs = require('fs');
 const path = require('path');
@@ -44,7 +48,7 @@ const apiUrl = resolveVar(
   fileVars,
   isDev ? 'http://localhost:3000/api' : undefined,
 );
-const apiKey = resolveVar('API_KEY', fileVars, isDev ? undefined : undefined);
+const apiKey = resolveVar('API_KEY', fileVars, undefined);
 const formspreeId = resolveVar('FORMSPREE_ID', fileVars, '');
 
 if (!apiUrl) {
@@ -62,17 +66,32 @@ if (!apiKey) {
 const normalized = apiUrl.replace(/\/$/, '');
 const escapedKey = apiKey.replace(/'/g, "\\'");
 const escapedFormspreeId = formspreeId.replace(/'/g, "\\'");
+const environmentsDir = path.join(rootDir, 'src', 'environments');
 const outFile = isDev ? 'environment.ts' : 'environment.prod.ts';
-const outPath = path.join(rootDir, 'src/environments', outFile);
+const outPath = path.join(environmentsDir, outFile);
 
-const content = `// Generado por scripts/set-env.js — no editar ni commitear
+function render(production) {
+  return `// Generado por scripts/set-env.js — no editar ni commitear
 export const environment = {
-  production: ${isDev ? 'false' : 'true'},
+  production: ${production},
   apiUrl: '${normalized}',
   apiKey: '${escapedKey}',
   formspreeId: '${escapedFormspreeId}',
 };
 `;
+}
 
-fs.writeFileSync(outPath, content, 'utf8');
+fs.mkdirSync(environmentsDir, { recursive: true });
+fs.writeFileSync(outPath, render(isDev ? 'false' : 'true'), 'utf8');
+
+// environment.ts: en dev siempre se regenera; en prod solo si falta.
+const devPath = path.join(environmentsDir, 'environment.ts');
+if (isDev || !fs.existsSync(devPath)) {
+  fs.writeFileSync(devPath, render('false'), 'utf8');
+}
+
+// No se imprimen claves: solo la URL y el archivo generado.
 console.log(`${outFile} → apiUrl: ${normalized}`);
+if (!isDev && fs.existsSync(devPath)) {
+  console.log('environment.ts presente (se regenera solo si falta)');
+}

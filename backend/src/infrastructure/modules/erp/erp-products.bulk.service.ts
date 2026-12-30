@@ -70,7 +70,7 @@ export class ErpProductsBulkService {
     private readonly audit: ErpAuditQueueService,
     @Inject(JOB_QUEUE) private readonly queue: JobQueue,
   ) {
-    this.queue.register(IMPORT_JOB, (payload) => this.process(payload));
+    this.queue.register(IMPORT_JOB, (payload, attempt) => this.process(payload, attempt));
   }
 
   // ── Validación ─────────────────────────────────────────────────────────
@@ -184,13 +184,18 @@ export class ErpProductsBulkService {
 
   // ── Worker ─────────────────────────────────────────────────────────────
 
-  async process(payload: Record<string, unknown>): Promise<void> {
+  async process(payload: Record<string, unknown>, attempt = 1): Promise<void> {
     const importJobId = Number(payload?.['importJobId']);
     if (!Number.isFinite(importJobId)) return;
-    await this.runImport(importJobId);
+    await this.runImport(importJobId, attempt);
   }
 
-  private async runImport(jobId: number): Promise<void> {
+  private maxAttempts(): number {
+    const n = Number(process.env.ERP_QUEUE_ATTEMPTS ?? 3);
+    return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 3;
+  }
+
+  private async runImport(jobId: number, attempt: number): Promise<void> {
     const job = await this.jobs.findOneBy({ id: jobId });
     if (!job) {
       this.logger.warn(`Job de importación ${jobId} no existe`);
@@ -204,7 +209,7 @@ export class ErpProductsBulkService {
     }
 
     const startedAt = new Date();
-    await this.jobs.update(job.id, { status: 'RUNNING', startedAt, error: null });
+    await this.jobs.update(job.id, { status: 'RUNNING', startedAt, error: null, finishedAt: null });
 
     const failedRows: Array<Record<string, unknown>> = [];
     const storedErrors: Array<Record<string, unknown>> = [];
@@ -275,8 +280,16 @@ export class ErpProductsBulkService {
         return;
       }
 
-      for (let start = 0; start < validRows.length; start += chunk) {
-        const part = validRows.slice(start, start + chunk);
+      // F0-05 (H6): all_or_nothing usa UNA sola llamada a bulkCreate (una única
+      // transacción: si falla cualquier chunk se revierte todo). valid_only va
+      // por chunks para acotar memoria/tiempo y conservar progreso.
+      const bulkChunks = job.mode === 'all_or_nothing'
+        ? [validRows]
+        : Array.from({ length: Math.ceil(validRows.length / chunk) }, (_, i) =>
+            validRows.slice(i * chunk, (i + 1) * chunk),
+          );
+      for (const part of bulkChunks) {
+        if (part.length === 0) continue;
         const res = await this.products.bulkCreate(part, job.createdBy, {
           chunkSize: part.length,
           reason: job.fileName ? `Importación masiva (${job.fileName})` : 'Importación masiva',
@@ -330,19 +343,22 @@ export class ErpProductsBulkService {
       });
     } catch (err) {
       const message = (err as Error).message ?? 'Error inesperado';
-      this.logger.error(`Importación masiva #${job.id} falló: ${message}`);
+      this.logger.error(`Importación masiva #${job.id} falló (intento ${attempt}/${this.maxAttempts()}): ${message}`);
+      // F0-05 (H6): un error técnico NO marca FAILED si quedan reintentos:
+      // vuelve a PENDING (BullMQ reencola con backoff) y el reintento reanuda
+      // el trabajo (los SKU ya insertados cuentan como skipped). FAILED solo
+      // para el último intento.
       await this.jobs.update(job.id, {
-        status: 'FAILED',
+        status: attempt >= this.maxAttempts() ? 'FAILED' : 'PENDING',
         processedRows: processed,
         insertedRows: inserted,
         skippedRows: skipped,
         invalidRows: invalid,
         errorsJson: storedErrors.slice(0, MAX_ERRORS_STORED),
         error: message,
-        finishedAt: new Date(),
+        finishedAt: attempt >= this.maxAttempts() ? new Date() : null,
       });
-      // Lanza para que BullMQ aplique backoff/reintento (idempotente: los
-      // SKU insertados se marcan skipped en el siguiente intento).
+      // Lanza para que BullMQ aplique backoff/reintento.
       throw err;
     }
   }

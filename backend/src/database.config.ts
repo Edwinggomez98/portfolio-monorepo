@@ -19,6 +19,8 @@ import { ErpAuditOutbox1798761600002 } from './migrations/1798761600002-erp-audi
 import { ErpIdempotencyKeys1798761600003 } from './migrations/1798761600003-erp-idempotency-keys';
 import { ErpImportJobs1798761600004 } from './migrations/1798761600004-erp-import-jobs';
 import { ErpImportJobRows1798761600005 } from './migrations/1798761600005-erp-import-job-rows';
+import { PublicTables1798761600006 } from './migrations/1798761600006-public-tables';
+import { ErpIdempotencyRequestHash1798761600007 } from './migrations/1798761600007-erp-idempotency-request-hash';
 
 const ENTITIES = [
   DeviceEntity,
@@ -43,6 +45,8 @@ const MIGRATIONS = [
   ErpIdempotencyKeys1798761600003,
   ErpImportJobs1798761600004,
   ErpImportJobRows1798761600005,
+  PublicTables1798761600006,
+  ErpIdempotencyRequestHash1798761600007,
 ];
 
 function isLocalHost(host: string): boolean {
@@ -84,7 +88,9 @@ export function buildTypeOrmConfig(config: ConfigService): TypeOrmModuleOptions 
   const isProd = config.get('NODE_ENV') === 'production';
   const databaseUrl = config.get<string>('DATABASE_URL');
   const synchronizeFlag = config.get<string>('DB_SYNCHRONIZE');
-  const synchronize = synchronizeFlag !== undefined ? synchronizeFlag === 'true' : !isProd;
+  // H5: synchronize es opt-in (DB_SYNCHRONIZE=true) en TODOS los entornos.
+  // El esquema se crea siempre por migraciones.
+  const synchronize = synchronizeFlag === 'true';
   const loggingFlag = config.get<string>('DB_LOGGING');
   const logging = loggingFlag !== undefined ? loggingFlag === 'true' : !isProd;
 

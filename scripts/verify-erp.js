@@ -11,12 +11,42 @@ const http = require('http');
 const { spawnSync } = require('child_process');
 
 const BACKEND = path.resolve(__dirname, '..', 'backend');
-const { newDb } = require(path.join(BACKEND, 'node_modules', 'pg-mem'));
+// VERIFY_DB=postgres (o `--postgres`) → contra el Postgres/Redis reales
+// indicados por DB_*/DATABASE_URL/REDIS_URL (sin pg-mem). Cualquier otro
+// valor (o ausente) → pg-mem en memoria.
+const VERIFY_DB = (process.env.VERIFY_DB || 'pgmem').toLowerCase();
+const USE_POSTGRES = VERIFY_DB === 'postgres' || process.argv.includes('--postgres');
 
 const PORT = 3999;
 let passed = 0;
 
 function setupEnv() {
+  if (USE_POSTGRES) {
+    process.env.NODE_ENV = process.env.NODE_ENV || 'development';
+    process.env.PORT = String(PORT);
+    process.env.API_KEY = process.env.API_KEY || 'test-api-key';
+    process.env.DEMO_MODE = 'true';
+    process.env.DEMO_USER = 'admin';
+    process.env.DEMO_PASSWORD = 'j3kl12j53425a';
+    process.env.ERP_ADMIN_EMAIL = process.env.ERP_ADMIN_EMAIL || 'admin@erp.demo';
+    process.env.ERP_JWT_SECRET = process.env.ERP_JWT_SECRET || 'test-erp-secret';
+    process.env.ERP_JWT_TTL = process.env.ERP_JWT_TTL || '1h';
+    process.env.ERP_TAX_RATE = process.env.ERP_TAX_RATE || '16';
+    process.env.ERP_CURRENCY = process.env.ERP_CURRENCY || 'USD';
+    process.env.ALLOW_RESET = 'true';
+    process.env.DB_SYNCHRONIZE = 'false';
+    process.env.DB_LOGGING = process.env.DB_LOGGING || 'false';
+    if (!process.env.DB_HOST && !process.env.DATABASE_URL) {
+      process.env.DB_HOST = 'localhost';
+      process.env.DB_PORT = process.env.DB_PORT || '5432';
+      process.env.DB_USERNAME = process.env.DB_USERNAME || 'postgres';
+      process.env.DB_PASSWORD = process.env.DB_PASSWORD || 'postgres';
+      process.env.DB_NAME = process.env.DB_NAME || 'portfolio_db';
+    }
+    // REDIS_URL se respeta tal cual: si está, la cola es BullMQ; si no, memoria.
+    return;
+  }
+
   process.env.NODE_ENV = 'development';
   process.env.PORT = String(PORT);
   process.env.API_KEY = 'test-api-key';
@@ -39,8 +69,9 @@ function setupEnv() {
   process.env.DB_NAME = 'portfolio_db';
 }
 
-/** Intercepta el driver `pg` para entregar el pool de pg-mem. */
+/** Intercepta el driver `pg` para entregar el pool de pg-mem. Solo en modo pg-mem. */
 function installPgMem() {
+  const { newDb } = require(path.join(BACKEND, 'node_modules', 'pg-mem'));
   const db = newDb({ autoCreateForeignKeyIndices: true });
   // pg-mem no implementa todo; registramos las funciones que TypeORM/ERP piden.
   db.public.registerFunction({
@@ -57,6 +88,13 @@ function installPgMem() {
     name: 'current_schema',
     returns: 'text',
     implementation: () => 'public',
+  });
+  // pg-mem no trae gen_random_uuid; la migración 1798761600006 la usa para saved_quotes.
+  db.public.registerFunction({
+    name: 'gen_random_uuid',
+    returns: 'uuid',
+    implementation: () => require('crypto').randomUUID(),
+    impure: true,
   });
   db.public.registerFunction({
     name: 'pg_try_advisory_xact_lock',
@@ -147,21 +185,20 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
 (async () => {
   setupEnv();
-  installPgMem();
+  if (!USE_POSTGRES) {
+    installPgMem();
+  }
 
   const { NestFactory } = require(path.join(BACKEND, 'node_modules', '@nestjs/core'));
-  const { ValidationPipe } = require(path.join(BACKEND, 'node_modules', '@nestjs/common'));
   const { ConfigService } = require(path.join(BACKEND, 'node_modules', '@nestjs/config'));
   const { AppModule } = require(path.join(BACKEND, 'dist', 'app.module'));
-  const { ErpDomainErrorFilter } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-error.filter'));
+  const { configureApp } = require(path.join(BACKEND, 'dist', 'app.setup'));
   const { ErpResetService } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-reset.service'));
 
-  const app = await NestFactory.create(AppModule, { logger: ['error'] });
-  app.setGlobalPrefix('api');
-  app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
-  app.useGlobalFilters(new ErpDomainErrorFilter());
+  const app = await NestFactory.create(AppModule, { logger: ['error'], bodyParser: false });
+  configureApp(app);
   await app.listen(PORT, '127.0.0.1');
-  console.log('Backend de verificación escuchando en', PORT);
+  console.log(`Backend de verificación (${USE_POSTGRES ? 'Postgres real' : 'pg-mem'}) escuchando en`, PORT);
 
   try {
     const resetSvc = app.get(ErpResetService);
@@ -376,6 +413,54 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       'producto archivado no aparece en listado paginado',
     );
 
+    // 10b) F0-02: con Redis (BullMQ) el relay del outbox debe completar ORDER_CREATE
+    //      en menos de 10 s (jobId normalizado sin ':', eventId UUID).
+    if (USE_POSTGRES && process.env.REDIS_URL) {
+      const { DataSource } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const ds = app.get(DataSource);
+      const { ErpAuditQueueService: AuditQueue } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-audit-queue.service'));
+      const queueSvc = app.get(AuditQueue);
+      const before = await ds.query(
+        `SELECT COUNT(*)::int AS c FROM erp_audit_outbox WHERE action = 'ORDER_CREATE'`,
+      );
+      const outboxOrderCreates = Number(before[0]?.c ?? 0);
+      // Fila antigua con ':' en event_id: debe procesarse igual (jobId normalizado).
+      const legacyEventId = `1:ORDER_STATUS:order:na:${Date.now()}:legacy`;
+      await ds.query(
+        `INSERT INTO erp_audit_outbox (event_id, user_id, action, entity, entity_id, payload_json, sent_at)
+         VALUES ($1, $2, 'ORDER_STATUS', 'order', NULL, '{}'::jsonb, NULL)`,
+        [legacyEventId, adminId],
+      );
+      let orderCreateRows = 0;
+      let orderCreateDistinct = 0;
+      let legacyDone = false;
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline && (orderCreateRows < outboxOrderCreates || !legacyDone)) {
+        await queueSvc.flush();
+        const oc = await ds.query(
+          `SELECT COUNT(*)::int AS c, COUNT(DISTINCT event_id)::int AS d FROM erp_audit_log WHERE action = 'ORDER_CREATE'`,
+        );
+        orderCreateRows = Number(oc[0]?.c ?? 0);
+        orderCreateDistinct = Number(oc[0]?.d ?? 0);
+        const lg = await ds.query(
+          `SELECT COUNT(*)::int AS c FROM erp_audit_log WHERE action = 'ORDER_STATUS' AND event_id = $1`,
+          [legacyEventId],
+        );
+        legacyDone = Number(lg[0]?.c ?? 0) > 0;
+        if (orderCreateRows >= outboxOrderCreates && legacyDone) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const pendingOc = await ds.query(
+        `SELECT COUNT(*)::int AS c FROM erp_audit_outbox WHERE sent_at IS NULL`,
+      );
+      assert(
+        outboxOrderCreates >= 2 && orderCreateRows === outboxOrderCreates && orderCreateDistinct === outboxOrderCreates,
+        'con Redis: crear pedido deja una sola fila ORDER_CREATE en erp_audit_log (<10 s)',
+      );
+      assert(Number(pendingOc[0]?.c ?? -1) === 0, 'con Redis: sent_at no nulo tras el relay (<10 s)');
+      assert(legacyDone, 'con Redis: una fila antigua con \':\' en event_id también se procesa');
+    }
+
     // 11) Auditoría (forzar flush del outbox para volcar los eventos encolados)
     const { ErpAuditQueueService } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-audit-queue.service'));
     await app.get(ErpAuditQueueService).flush();
@@ -491,6 +576,42 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     }
     assert(idemOk, 'Idempotency-Key verificado');
 
+    // 12d) F0-04 (H3): concurrencia real con la misma Idempotency-Key.
+    //      En modo Postgres (transacciones reales) 6 POST simultáneos → seis 201
+    //      con el mismo id, un solo pedido y un solo descuento de stock.
+    //      Misma clave con otro cuerpo → 422.
+    if (USE_POSTGRES) {
+      const { DataSource: DsIdem } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const dsIdem = app.get(DsIdem);
+      const seedForConc = await request('GET', '/api/erp/products?search=MON', null, bearer(adminToken));
+      const concProduct = seedForConc.body.items[0];
+      const stockConcBefore = (await request('GET', `/api/erp/products/${concProduct.id}`, null, bearer(adminToken))).body.stock;
+      const ordersBefore = Number((await dsIdem.query('SELECT COUNT(*)::int AS c FROM erp_orders'))[0].c);
+      const concurrentKey = `verify-concurrent-${Date.now()}`;
+      const concHeaders = { ...bearer(sellerToken), 'Idempotency-Key': concurrentKey };
+      const concBody = { customerName: 'Cliente Concurrente', lines: [{ productId: concProduct.id, qty: 1 }] };
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () => request('POST', '/api/erp/orders', concBody, concHeaders)),
+      );
+      const ids = responses.map((r) => r.body?.id);
+      const ordersAfter = Number((await dsIdem.query('SELECT COUNT(*)::int AS c FROM erp_orders'))[0].c);
+      const stockConcAfter = (await request('GET', `/api/erp/products/${concProduct.id}`, null, bearer(adminToken))).body.stock;
+      assert(
+        responses.every((r) => r.status === 201) && ids.every((id) => id === ids[0]),
+        'F0-04: 6 POST concurrentes con la misma Idempotency-Key → seis 201 con el mismo id',
+      );
+      assert(ordersAfter === ordersBefore + 1, 'F0-04: los 6 POST crean un solo pedido');
+      assert(stockConcAfter === stockConcBefore - 1, 'F0-04: el stock se descuenta una sola vez con concurrencia');
+      const mismatch = await request(
+        'POST',
+        '/api/erp/orders',
+        { customerName: 'Otro Cliente', lines: [{ productId: concProduct.id, qty: 2 }] },
+        concHeaders,
+      );
+      assert(mismatch.status === 422, 'F0-04: misma Idempotency-Key con otro cuerpo → 422');
+      await request('POST', `/api/erp/orders/${ids[0]}/status`, { status: 'CANCELLED' }, bearer(adminToken));
+    }
+
     // 14) Salud y redundancia: liveness público y reporte admin
     const live = await request('GET', '/api/erp/health/live');
     assert(live.status === 200 && live.body.ok === true, 'health/live responde sin token (liveness público)');
@@ -518,14 +639,23 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       Array.isArray(redundancy.body.checks),
       'health/redundancy devuelve score, level y checks (admin)',
     );
-    assert(
-      redundancy.body.checks.some((c) => c.key === 'queue_distributed' && c.ok === false),
-      'sin REDIS_URL el reporte marca la cola como no distribuida',
-    );
+    if (USE_POSTGRES && process.env.REDIS_URL) {
+      assert(
+        redundancy.body.checks.some((c) => c.key === 'queue_distributed' && c.ok === true),
+        'con REDIS_URL el reporte marca la cola como distribuida',
+      );
+    } else {
+      assert(
+        redundancy.body.checks.some((c) => c.key === 'queue_distributed' && c.ok === false),
+        'sin REDIS_URL el reporte marca la cola como no distribuida',
+      );
+    }
     const redundancySeller = await request('GET', '/api/erp/health/redundancy', null, bearer(sellerToken));
     assert(redundancySeller.status === 403, 'health/redundancy restringido a admin → 403');
 
     // 15) Importación masiva de productos (XLSX/CSV): plantilla, validación y job asíncrono
+    // Con Redis/BullMQ los jobs se encolan y el worker los procesa en background;
+    // se sondea hasta 20 s (antes 2 s, suficiente solo para la cola en memoria).
     const tpl = await requestRaw('GET', '/api/erp/products/bulk/template', null, bearer(adminToken));
     assert(
       tpl.status === 200 &&
@@ -616,7 +746,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     );
     const jobId = bulkImport.body.jobId;
     let bulkJob = null;
-    for (let i = 0; i < 20 && !bulkJob; i++) {
+    for (let i = 0; i < 100 && !bulkJob; i++) {
       const res = await request('GET', `/api/erp/products/bulk/jobs/${jobId}`, null, bearer(adminToken));
       if (res.status === 200 && ['DONE', 'DONE_WITH_ERRORS', 'FAILED'].includes(res.body.status)) bulkJob = res.body;
       else await new Promise((r) => setTimeout(r, 100));
@@ -659,7 +789,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       ],
     }, bearer(adminToken));
     let badJob = null;
-    for (let i = 0; i < 20 && !badJob; i++) {
+    for (let i = 0; i < 100 && !badJob; i++) {
       const res = await request('GET', `/api/erp/products/bulk/jobs/${allOrNothing.body.jobId}`, null, bearer(adminToken));
       if (res.status === 200 && ['DONE', 'DONE_WITH_ERRORS', 'FAILED'].includes(res.body.status)) badJob = res.body;
       else await new Promise((r) => setTimeout(r, 100));
@@ -674,12 +804,133 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     const jobs = await request('GET', '/api/erp/products/bulk/jobs', null, bearer(adminToken));
     assert(jobs.status === 200 && jobs.body.length >= 2 && jobs.body.some((j) => j.id === jobId), 'historial de jobs de importación disponible');
 
-    await app.get(ErpAuditQueueService).flush();
-    const auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+    // 15b) F0-05 (H6): all_or_nothing atómico + reintento que termina DONE.
+    //      Se rompe el segundo chunk (trigger único en Postgres) con ERROR
+    //      técnico: en valid_only el primer chunk queda, en all_or_nothing no.
+    if (USE_POSTGRES) {
+      const { DataSource: DsBulk } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const dsBulk = app.get(DsBulk);
+      await dsBulk.query(
+        `CREATE OR REPLACE FUNCTION verify_fail_second_chunk() RETURNS trigger AS $$
+         BEGIN
+           IF NEW.sku = 'BULK-FAIL-2' THEN RAISE EXCEPTION 'fallo técnico simulado en el segundo chunk'; END IF;
+           RETURN NEW;
+         END; $$ LANGUAGE plpgsql`,
+      );
+      await dsBulk.query(
+        `CREATE TRIGGER trg_verify_fail_second_chunk BEFORE INSERT ON erp_products
+         FOR EACH ROW EXECUTE FUNCTION verify_fail_second_chunk()`,
+      );
+      await dsBulk.query(`DELETE FROM erp_inventory_moves WHERE ref_order_id IS NULL AND product_id IN (SELECT id FROM erp_products WHERE sku IN ('BULK-FAIL-1', 'BULK-FAIL-2', 'BULK-FAIL-3'))`);
+      await dsBulk.query(`DELETE FROM erp_products WHERE sku IN ('BULK-FAIL-1', 'BULK-FAIL-2', 'BULK-FAIL-3')`);
+      const failedAll = await request('POST', '/api/erp/products/bulk', {
+        fileName: 'atomic-fail.xlsx',
+        mode: 'all_or_nothing',
+        rows: [
+          { sku: 'BULK-FAIL-1', name: 'Fila 1', priceCents: 100, stock: 1 },
+          { sku: 'BULK-FAIL-2', name: 'Fila 2', priceCents: 100, stock: 1 },
+          { sku: 'BULK-FAIL-3', name: 'Fila 3', priceCents: 100, stock: 1 },
+        ],
+      }, bearer(adminToken));
+      // El job pasa RUNNING → PENDING (reintento con backoff 2s+4s) → FAILED en
+      // el último intento; se sondea la BD (no la API, para no consumir el rate
+      // limit) hasta 40 s hasta alcanzar un estado terminal.
+      const waitJob = async (jobId) => {
+        for (let i = 0; i < 400; i++) {
+          const rows = await dsBulk.query(
+            `SELECT status, inserted_rows AS "insertedRows", skipped_rows AS "skippedRows", invalid_rows AS "invalidRows" FROM erp_import_jobs WHERE id = $1`,
+            [jobId],
+          );
+          const st = rows[0]?.status;
+          if (['DONE', 'DONE_WITH_ERRORS', 'FAILED'].includes(st)) return rows[0];
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        return null;
+      };
+      const allJob = await waitJob(failedAll.body.jobId);
+      const leakedRows = await dsBulk.query(
+        `SELECT COUNT(*)::int AS c FROM erp_products WHERE sku IN ('BULK-FAIL-1', 'BULK-FAIL-2', 'BULK-FAIL-3')`,
+      );
+      assert(
+        !!allJob && allJob.status === 'FAILED' && Number(leakedRows[0]?.c ?? -1) === 0,
+        `F0-05: fallo en el segundo chunk de all_or_nothing deja 0 productos (job=${JSON.stringify(allJob)}, leaked=${JSON.stringify(leakedRows)})`,
+      );
+      await dsBulk.query(`DELETE FROM erp_products WHERE sku IN ('BULK-FAIL-1', 'BULK-FAIL-2', 'BULK-FAIL-3')`);
+      // Quitar el trigger que rompe el segundo chunk y reenviar el mismo lote:
+      // el reintento debe terminar DONE (no quedó nada committed del intento previo).
+      await dsBulk.query(`DROP TRIGGER trg_verify_fail_second_chunk ON erp_products`);
+      const retry = await request('POST', '/api/erp/products/bulk', {
+        fileName: 'atomic-fail.xlsx',
+        mode: 'all_or_nothing',
+        rows: [
+          { sku: 'BULK-FAIL-1', name: 'Fila 1', priceCents: 100, stock: 1 },
+          { sku: 'BULK-FAIL-2', name: 'Fila 2', priceCents: 100, stock: 1 },
+          { sku: 'BULK-FAIL-3', name: 'Fila 3', priceCents: 100, stock: 1 },
+        ],
+      }, bearer(adminToken));
+      const retryJob = await waitJob(retry.body.jobId);
+      assert(
+        !!retryJob && retryJob.status === 'DONE' && Number(retryJob.insertedRows) === 3,
+        'F0-05: el reintento termina DONE con los 3 productos',
+      );
+      await dsBulk.query(`DROP FUNCTION IF EXISTS verify_fail_second_chunk()`);
+      await dsBulk.query(`DELETE FROM erp_inventory_moves WHERE ref_order_id IS NULL AND product_id IN (SELECT id FROM erp_products WHERE sku IN ('BULK-FAIL-1', 'BULK-FAIL-2', 'BULK-FAIL-3'))`);
+      await dsBulk.query(`DELETE FROM erp_products WHERE sku IN ('BULK-FAIL-1', 'BULK-FAIL-2', 'BULK-FAIL-3')`);
+
+      // SKU concurrente: cuenta como skipped (no 500 ni duplicado).
+      const concBulk = await request('POST', '/api/erp/products/bulk', {
+        fileName: 'concurrent.xlsx',
+        mode: 'valid_only',
+        rows: [
+          { sku: 'BULK-CONC-1', name: 'Concurrente 1', priceCents: 100, stock: 2 },
+          { sku: 'BULK-CONC-2', name: 'Concurrente 2', priceCents: 100, stock: 2 },
+        ],
+      }, bearer(adminToken));
+      const concJob = await waitJob(concBulk.body.jobId);
+      assert(
+        !!concJob && Number(concJob.insertedRows) === 2 && Number(concJob.skippedRows) === 0,
+        'F0-05: importación base concurrente completa (2 insertados)',
+      );
+      // Segunda importación con los mismos SKU → todos skipped (ON CONFLICT DO NOTHING).
+      const concBulk2 = await request('POST', '/api/erp/products/bulk', {
+        fileName: 'concurrent2.xlsx',
+        mode: 'valid_only',
+        rows: [
+          { sku: 'BULK-CONC-1', name: 'Concurrente 1', priceCents: 100, stock: 2 },
+          { sku: 'BULK-CONC-2', name: 'Concurrente 2', priceCents: 100, stock: 2 },
+          { sku: 'BULK-CONC-3', name: 'Concurrente 3', priceCents: 100, stock: 2 },
+        ],
+      }, bearer(adminToken));
+      const concJob2 = await waitJob(concBulk2.body.jobId);
+      assert(
+        !!concJob2 && Number(concJob2.insertedRows) === 1 && Number(concJob2.skippedRows) === 2 && Number(concJob2.invalidRows) === 0,
+        'F0-05: SKU concurrente cuenta como skipped (ON CONFLICT DO NOTHING)',
+      );
+      await dsBulk.query(`DELETE FROM erp_inventory_moves WHERE ref_order_id IS NULL AND product_id IN (SELECT id FROM erp_products WHERE sku IN ('BULK-CONC-1', 'BULK-CONC-2', 'BULK-CONC-3'))`);
+      await dsBulk.query(`DELETE FROM erp_products WHERE sku IN ('BULK-CONC-1', 'BULK-CONC-2', 'BULK-CONC-3')`);
+    }
+
+    // Con Redis/BullMQ la auditoría de la importación puede llegar de forma
+    // asíncrona (worker); se espera hasta 3 s antes de comprobarla.
+    let auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+    for (let i = 0; i < 30 && !auditAfterBulk.body.some((a) => a.action === 'PRODUCT_BULK_IMPORT'); i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+    }
     assert(
       auditAfterBulk.body.some((a) => a.action === 'PRODUCT_BULK_IMPORT'),
       'auditoría registra la importación masiva (PRODUCT_BULK_IMPORT)',
     );
+
+    // 16) F0-03 (H4): esquema solo por migraciones. En modo Postgres real con
+    //     NODE_ENV=production una BD vacía debe servir /api/devices y /api/saved-quotes.
+    if (USE_POSTGRES) {
+      // La app ya aplicó las migraciones (incluida 1798761600006) al arrancar.
+      const dev = await request('GET', '/api/devices', null, { 'X-API-Key': 'test-api-key' });
+      assert(dev.status === 200 && Array.isArray(dev.body.data), 'H4: GET /api/devices → 200 en BD vacía (migración 006)');
+      const sq = await request('GET', '/api/saved-quotes', null, { 'X-API-Key': 'test-api-key' });
+      assert(sq.status === 200 && Array.isArray(sq.body), 'H4: GET /api/saved-quotes → 200 en BD vacía (migración 006)');
+    }
 
     console.log(`\n✅ Verificación ERP completa: ${passed} checks pasaron.`);
   } finally {

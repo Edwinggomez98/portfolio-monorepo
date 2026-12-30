@@ -25,6 +25,7 @@ import { Inject } from '@nestjs/common';
 import {
   DomainConflictError,
   DomainNotFoundError,
+  IdempotencyMismatchError,
   InsufficientStockError,
   InvalidOrderTransitionError,
 } from '../../../../../domain/exceptions/domain.exceptions';
@@ -135,19 +136,76 @@ export class TypeOrmOrderRepository implements OrderRepository {
       throw new DomainNotFoundError('El pedido requiere al menos una línea');
     }
 
-    return this.dataSource.transaction(async (manager) => {
-      const itemRepo = manager.getRepository(ErpOrderItemEntity);
+    // Idempotencia (F0-04/H3): la transacción incluye el INSERT de la clave.
+    // Si otra transacción concurrente ganó la carrera con la misma (scope,key),
+    // su PK provoca 23505: dejamos que ESTA transacción se revierta por completo
+    // y leemos el pedido ganador FUERA de ella (en una transacción abortada
+    // PostgreSQL rechaza cualquier consulta posterior).
+    try {
+      return await this.dataSource.transaction((manager) =>
+        this.createInTransaction(manager, input, lines),
+      );
+    } catch (err) {
+      if (input.idempotency && (err as { code?: string }).code === '23505') {
+        return this.resolveIdempotentReplay(input.idempotency);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Tras el 23505 de una clave de idempotencia, devuelve el pedido ganador si
+   * el cuerpo coincide; si la misma clave se usó con otro cuerpo → 422.
+   */
+  private async resolveIdempotentReplay(
+    idempotency: NonNullable<CreateOrderInput['idempotency']>,
+  ): Promise<Order> {
+    const rows: Array<{ order_id: number; request_hash: string | null }> =
+      await this.dataSource.query(
+        'SELECT order_id, request_hash FROM erp_idempotency_keys WHERE scope = $1 AND key = $2',
+        [idempotency.scope, idempotency.key],
+      );
+    const row = rows[0];
+    if (!row) {
+      // La fila no existe: el 23505 no venía de la clave de idempotencia.
+      throw new Error('Conflicto de unicidad inesperado al crear el pedido');
+    }
+    if (
+      idempotency.requestHash &&
+      row.request_hash &&
+      row.request_hash.trim() !== idempotency.requestHash
+    ) {
+      throw new IdempotencyMismatchError();
+    }
+    const prev = await this.findById(row.order_id);
+    if (!prev) {
+      throw new DomainNotFoundError(`Pedido ${row.order_id} no encontrado`);
+    }
+    return prev;
+  }
+
+  private async createInTransaction(
+    manager: EntityManager,
+    input: CreateOrderInput,
+    lines: CreateOrderInput['lines'],
+  ): Promise<Order> {
+    const itemRepo = manager.getRepository(ErpOrderItemEntity);
       const orderRepo = manager.getRepository(ErpOrderEntity);
       const moveRepo = manager.getRepository(ErpInventoryMoveEntity);
 
       // 0) Idempotencia: si esta (scope, key) ya creó un pedido, devolverlo
       //    sin volver a descontar stock (reintento tras respuesta perdida).
       if (input.idempotency) {
-        const existing: Array<{ order_id: number }> = await manager.query(
-          'SELECT order_id FROM erp_idempotency_keys WHERE scope = $1 AND key = $2',
+        const existing: Array<{ order_id: number; request_hash: string | null }> = await manager.query(
+          'SELECT order_id, request_hash FROM erp_idempotency_keys WHERE scope = $1 AND key = $2',
           [input.idempotency.scope, input.idempotency.key],
         );
         if (existing[0]) {
+          const sameBody =
+            !input.idempotency.requestHash ||
+            existing[0].request_hash === null ||
+            existing[0].request_hash.trim() === input.idempotency.requestHash;
+          if (!sameBody) throw new IdempotencyMismatchError();
           const prev = await this.findById(existing[0].order_id);
           if (prev) return prev;
         }
@@ -203,25 +261,18 @@ export class TypeOrmOrderRepository implements OrderRepository {
       const savedOrder = await orderRepo.save(order);
 
       // Idempotencia: guardar (scope, key) → orderId en la MISMA transacción.
-      // Ante dos reintentos concurrentes, el segundo choca con la PK y hace
-      // rollback de su propio trabajo (no duplica el pedido).
+      // La PK (scope, key) hace que un reintento concurrente choque con 23505;
+      // se propaga y createAtomically captura fuera de la transacción (H3).
       if (input.idempotency) {
-        try {
-          await manager.query(
-            'INSERT INTO erp_idempotency_keys (scope, key, order_id) VALUES ($1, $2, $3)',
-            [input.idempotency.scope, input.idempotency.key, savedOrder.id],
-          );
-        } catch (err) {
-          if ((err as { code?: string }).code === '23505') {
-            const existing: Array<{ order_id: number }> = await manager.query(
-              'SELECT order_id FROM erp_idempotency_keys WHERE scope = $1 AND key = $2',
-              [input.idempotency.scope, input.idempotency.key],
-            );
-            const prev = existing[0] ? await this.findById(existing[0].order_id) : null;
-            if (prev) return prev;
-          }
-          throw err;
-        }
+        await manager.query(
+          'INSERT INTO erp_idempotency_keys (scope, key, order_id, request_hash) VALUES ($1, $2, $3, $4)',
+          [
+            input.idempotency.scope,
+            input.idempotency.key,
+            savedOrder.id,
+            input.idempotency.requestHash ?? null,
+          ],
+        );
       }
 
       // 4) Descontar stock por línea (los ids ya están bloqueados por esta
@@ -273,7 +324,6 @@ export class TypeOrmOrderRepository implements OrderRepository {
       );
 
       return this.toOrder(savedOrder, savedItems.map((it) => this.toItem(it)));
-    });
   }
 
   /**

@@ -232,6 +232,8 @@ export class ErpOrdersComponent implements OnInit {
   readonly error = signal<string | null>(null);
 
   readonly createOpen = signal(false);
+  /** UUID de idempotencia: se crea al abrir el formulario y se reutiliza en los reintentos (F0-04). */
+  private createIdempotencyKey: string | null = null;
   readonly detail = signal<ErpOrder | null>(null);
   readonly detailLoading = signal(false);
   readonly detailError = signal<string | null>(null);
@@ -275,7 +277,18 @@ export class ErpOrdersComponent implements OnInit {
     this.customerName = '';
     this.lines.set([{ productId: null, qty: 1 }]);
     this.error.set(null);
+    this.createIdempotencyKey = this.newUuid();
     this.createOpen.set(true);
+  }
+
+  private newUuid(): string {
+    const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+    if (c?.randomUUID) return c.randomUUID();
+    // Fallback para navegadores sin crypto.randomUUID.
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+      const r = (Math.random() * 16) | 0;
+      return (ch === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+    });
   }
 
   addLine(): void {
@@ -310,8 +323,15 @@ export class ErpOrdersComponent implements OnInit {
       return;
     }
 
-    this.ordersSvc.create({ customerName: this.customerName.trim(), lines: validLines }).subscribe({
+    this.ordersSvc
+      .create({
+        customerName: this.customerName.trim(),
+        lines: validLines,
+        idempotencyKey: this.createIdempotencyKey ?? undefined,
+      })
+      .subscribe({
       next: () => {
+        this.createIdempotencyKey = null;
         this.createOpen.set(false);
         this.load();
         this.productsSvc.list({ limit: 200 }).subscribe({
@@ -324,6 +344,10 @@ export class ErpOrdersComponent implements OnInit {
           this.error.set(err.error?.message ?? 'Insufficient stock for one of the products.');
         } else if (err.status === 404) {
           this.error.set(err.error?.message ?? 'Product not found.');
+        } else if (err.status === 422) {
+          // Misma clave con otro cuerpo: se genera una clave nueva para permitir corregir y reintentar.
+          this.createIdempotencyKey = this.newUuid();
+          this.error.set(err.error?.message ?? 'This order request conflicts with a previous attempt. Please review and submit again.');
         } else {
           this.error.set(err.error?.message ?? 'Unable to create order.');
         }

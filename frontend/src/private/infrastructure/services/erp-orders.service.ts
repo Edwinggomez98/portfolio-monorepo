@@ -8,6 +8,8 @@ import { ErpAuthService } from './erp-auth.service';
 export interface CreateOrderPayload {
   customerName: string;
   lines: Array<{ productId: number; qty: number }>;
+  /** UUID de idempotencia generado al abrir el formulario (F0-04). */
+  idempotencyKey?: string;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -25,7 +27,13 @@ export class ErpOrdersService {
   }
 
   create(payload: CreateOrderPayload): Observable<ErpOrder> {
-    return this.http.post<ErpOrder>(this.apiUrl, payload, { headers: this.auth.authHeaders() });
+    const { idempotencyKey, ...body } = payload;
+    return this.http.post<ErpOrder>(this.apiUrl, body, {
+      headers: {
+        ...this.auth.authHeaders(),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+    });
   }
 
   transition(id: number, status: string): Observable<ErpOrder> {

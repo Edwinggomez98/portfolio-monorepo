@@ -41,3 +41,14 @@ export class DomainConflictError extends Error {
     this.name = 'DomainConflictError';
   }
 }
+
+/**
+ * La misma Idempotency-Key se usó con un cuerpo de petición distinto (F0-04).
+ * El filtro HTTP la traduce a 422 Unprocessable Entity.
+ */
+export class IdempotencyMismatchError extends Error {
+  constructor(message = 'La Idempotency-Key ya se usó con un cuerpo distinto') {
+    super(message);
+    this.name = 'IdempotencyMismatchError';
+  }
+}

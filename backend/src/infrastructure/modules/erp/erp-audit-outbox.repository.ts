@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, IsNull, Repository } from 'typeorm';
@@ -63,7 +64,8 @@ export class ErpAuditOutboxRepository implements AuditOutbox {
       .execute();
   }
 
-  newEventId(entry: AuditEntry): string {
-    return `${entry.userId}:${entry.action}:${entry.entity}:${entry.entityId ?? 'na'}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
+  newEventId(_entry: AuditEntry): string {
+    // UUID (sin ':') para que BullMQ lo acepte como jobId.
+    return randomUUID();
   }
 }

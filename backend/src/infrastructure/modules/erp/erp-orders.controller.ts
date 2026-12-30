@@ -5,12 +5,12 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
-  Inject,
   Param,
   ParseIntPipe,
   Post,
   UseGuards,
 } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
@@ -124,7 +124,16 @@ export class ErpOrdersController {
       createdBy: user.id,
       taxRateBps: Math.round(this.erp.taxRate * 100),
       ...(key
-        ? { idempotency: { scope: `order:create:user:${user.id}`, key: key.slice(0, 120) } }
+        ? {
+            idempotency: {
+              scope: `order:create:user:${user.id}`,
+              key: key.slice(0, 120),
+              // F0-04: huella del cuerpo normalizado. Misma clave + otro cuerpo → 422.
+              requestHash: createHash('sha256')
+                .update(JSON.stringify({ customerName: dto.customerName.trim(), lines: dto.lines }))
+                .digest('hex'),
+            },
+          }
         : {}),
     });
     // ORDER_CREATE se registra en el outbox dentro de la transacción de

@@ -8,7 +8,6 @@ import 'reflect-metadata';
 import * as path from 'path';
 import * as fs from 'fs';
 import { DataSource } from 'typeorm';
-import { ConfigModule, ConfigService } from '@nestjs/config';
 import { DeviceEntity } from '../adapters/output/persistence/entities/device.entity';
 
 // Ruta al JSON generado en el frontend
