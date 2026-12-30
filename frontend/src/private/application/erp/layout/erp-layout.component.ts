@@ -52,8 +52,8 @@ const NAV_ITEMS: NavItem[] = [
           <div class="flex items-center gap-2 shrink-0">
             <span class="hidden sm:flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
               <app-icon name="user" [size]="14" />
-              <span>{{ auth.email() }}</span>
-              <span class="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-darkbg-surface text-gray-600 dark:text-gray-300">{{ auth.role() }}</span>
+              <span>{{ auth.user()?.email }}</span>
+              <span class="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-darkbg-surface text-gray-600 dark:text-gray-300">{{ auth.user()?.role }}</span>
             </span>
 
             <button
@@ -134,8 +134,10 @@ export class ErpLayoutComponent {
   }
 
   logout(): void {
-    this.auth.logout();
-    this.router.navigateByUrl('/erp/login');
+    this.auth.logout().subscribe({
+      next: () => this.router.navigateByUrl('/erp/login'),
+      error: () => this.router.navigateByUrl('/erp/login'),
+    });
   }
 
   private router = inject(Router);

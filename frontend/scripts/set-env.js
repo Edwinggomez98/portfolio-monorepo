@@ -50,6 +50,12 @@ const apiUrl = resolveVar(
 );
 const apiKey = resolveVar('API_KEY', fileVars, undefined);
 const formspreeId = resolveVar('FORMSPREE_ID', fileVars, '');
+// F1-03: misma origen para /api/erp (cookies httpOnly). apiUrl sigue para la API pública (devices/saved-quotes).
+const erpApiUrl = resolveVar(
+  'ERP_API_URL',
+  fileVars,
+  isDev ? '/api' : undefined,
+);
 
 if (!apiUrl) {
   console.error('ERROR: API_URL no está definida.');
@@ -64,6 +70,7 @@ if (!apiKey) {
 }
 
 const normalized = apiUrl.replace(/\/$/, '');
+const erpApiNormalized = erpApiUrl ? erpApiUrl.replace(/\/$/, '') : '/api';
 const escapedKey = apiKey.replace(/'/g, "\\'");
 const escapedFormspreeId = formspreeId.replace(/'/g, "\\'");
 const environmentsDir = path.join(rootDir, 'src', 'environments');
@@ -75,6 +82,7 @@ function render(production) {
 export const environment = {
   production: ${production},
   apiUrl: '${normalized}',
+  erpApiUrl: '${erpApiNormalized}',
   apiKey: '${escapedKey}',
   formspreeId: '${escapedFormspreeId}',
 };

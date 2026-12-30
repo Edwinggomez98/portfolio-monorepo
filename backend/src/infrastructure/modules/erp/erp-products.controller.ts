@@ -26,6 +26,7 @@ import {
   Min,
 } from 'class-validator';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
+import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
 import { ProductsUseCase } from '../../../application/use-cases/catalog/products.use-case';
@@ -155,7 +156,7 @@ export class ListProductsQueryDto {
 @ApiTags('erp/products')
 @ApiBearerAuth()
 @Controller('erp/products')
-@UseGuards(ErpAuthGuard)
+@UseGuards(ErpAuthGuard, ErpCsrfGuard)
 export class ErpProductsController {
   constructor(
     private readonly products: ProductsUseCase,

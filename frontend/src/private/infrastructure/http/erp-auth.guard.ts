@@ -8,15 +8,12 @@ import { ErpAuthService } from '../services/erp-auth.service';
  * La autorización REAL la hace siempre el backend (ERP.md §6).
  *
  * Comportamiento en cada navegación protegida:
- * 1. Sin token → login inmediato.
- * 2. Con token → **auth check real contra `/erp/auth/me`** antes de activar
- *    la ruta. Si el backend reinició o el token ya no es válido (401), se
- *    limpia el token y se redirige a `/erp/login?reason=session_expired`.
- * 3. Si `/me` no responde por red (status 0 / timeout, p. ej. cold start de
- *    Render), NO se cierra la sesión: la guarda deja pasar y cada vista
- *    muestra su skeleton/error con reintento (comportamiento previo). El
- *    interceptor de 401 cerrará la sesión si más adelante el backend
- *    responde 401.
+ * 1. Sin sesión (user signal null) → login inmediato.
+ * 2. Con sesión → auth check real contra `/erp/auth/me`.
+ *    - 200 → deja pasar.
+ *    - 401 → limpia sesión y redirige a `/erp/login?reason=session_expired`.
+ * 3. Si `/me` no responde por red (0 / timeout / 503) → NO cierra sesión;
+ *   deja pasar y la vista muestra su skeleton/error con reintento.
  */
 export const erpAuthGuard: CanActivateFn = (): boolean | UrlTree | Observable<boolean | UrlTree> => {
   const auth = inject(ErpAuthService);
@@ -32,8 +29,7 @@ export const erpAuthGuard: CanActivateFn = (): boolean | UrlTree | Observable<bo
       return router.createUrlTree(['/erp/login'], { queryParams: { reason: 'session_expired' } });
     }),
     catchError(() => {
-      // Error de red/timeout: no es 401. El backend puede estar despertando;
-      // dejamos pasar y que la vista muestre su estado de error/reintento.
+      // Error de red/timeout: no es 401. Dejamos pasar; la vista gestiona su estado.
       return of(true);
     }),
   );

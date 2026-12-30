@@ -26,6 +26,7 @@ import {
   ValidateNested,
 } from 'class-validator';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
+import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
@@ -75,7 +76,7 @@ export class TransitionOrderDto {
 @ApiTags('erp/orders')
 @ApiBearerAuth()
 @Controller('erp/orders')
-@UseGuards(ErpAuthGuard)
+@UseGuards(ErpAuthGuard, ErpCsrfGuard)
 export class ErpOrdersController {
   private readonly erp;
 

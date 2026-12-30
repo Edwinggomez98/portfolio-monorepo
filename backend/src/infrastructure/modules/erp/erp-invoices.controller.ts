@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
+import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
 
@@ -17,7 +18,7 @@ import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-
 @ApiTags('erp/invoices')
 @ApiBearerAuth()
 @Controller('erp/invoices')
-@UseGuards(ErpAuthGuard)
+@UseGuards(ErpAuthGuard, ErpCsrfGuard)
 @Roles('admin')
 export class ErpInvoicesController {
   constructor(private readonly orders: OrdersUseCase) { }

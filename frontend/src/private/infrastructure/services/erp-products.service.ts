@@ -3,7 +3,6 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ErpProduct, InventoryMove } from '../../domain/models/erp.model';
-import { ErpAuthService } from './erp-auth.service';
 
 export interface CreateProductPayload {
   sku: string;
@@ -104,52 +103,46 @@ export interface ServerValidationResponse {
 @Injectable({ providedIn: 'root' })
 export class ErpProductsService {
   private http = inject(HttpClient);
-  private auth = inject(ErpAuthService);
-  private apiUrl = `${environment.apiUrl}/erp/products`;
+  private apiUrl = `${environment.erpApiUrl}/erp/products`;
 
   list(query: ProductListQuery = {}): Observable<ProductPage> {
     let params = new HttpParams();
     if (query.limit != null) params = params.set('limit', query.limit);
     if (query.offset != null) params = params.set('offset', query.offset);
     if (query.search) params = params.set('search', query.search);
-    return this.http.get<ProductPage>(this.apiUrl, {
-      headers: this.auth.authHeaders(),
-      params,
-    });
+    return this.http.get<ProductPage>(this.apiUrl, { params });
   }
 
   summary(): Observable<ProductSummary> {
-    return this.http.get<ProductSummary>(`${this.apiUrl}/summary`, {
-      headers: this.auth.authHeaders(),
-    });
+    return this.http.get<ProductSummary>(`${this.apiUrl}/summary`);
   }
 
   get(id: number): Observable<ErpProduct> {
-    return this.http.get<ErpProduct>(`${this.apiUrl}/${id}`, { headers: this.auth.authHeaders() });
+    return this.http.get<ErpProduct>(`${this.apiUrl}/${id}`);
   }
 
   create(payload: CreateProductPayload): Observable<ErpProduct> {
-    return this.http.post<ErpProduct>(this.apiUrl, payload, { headers: this.auth.authHeaders() });
+    return this.http.post<ErpProduct>(this.apiUrl, payload);
   }
 
   update(id: number, payload: UpdateProductPayload): Observable<ErpProduct> {
-    return this.http.patch<ErpProduct>(`${this.apiUrl}/${id}`, payload, { headers: this.auth.authHeaders() });
+    return this.http.patch<ErpProduct>(`${this.apiUrl}/${id}`, payload);
   }
 
   archive(id: number): Observable<void> {
-    return this.http.delete<void>(`${this.apiUrl}/${id}`, { headers: this.auth.authHeaders() });
+    return this.http.delete<void>(`${this.apiUrl}/${id}`);
   }
 
   adjustStock(id: number, payload: AdjustStockPayload): Observable<ErpProduct> {
-    return this.http.post<ErpProduct>(`${this.apiUrl}/${id}/stock`, payload, { headers: this.auth.authHeaders() });
+    return this.http.post<ErpProduct>(`${this.apiUrl}/${id}/stock`, payload);
   }
 
   moves(productId: number): Observable<InventoryMove[]> {
-    return this.http.get<InventoryMove[]>(`${this.apiUrl}/${productId}/moves`, { headers: this.auth.authHeaders() });
+    return this.http.get<InventoryMove[]>(`${this.apiUrl}/${productId}/moves`);
   }
 
   recentMoves(): Observable<InventoryMove[]> {
-    return this.http.get<InventoryMove[]>(`${this.apiUrl}/moves`, { headers: this.auth.authHeaders() });
+    return this.http.get<InventoryMove[]>(`${this.apiUrl}/moves`);
   }
 
   // ── Importación masiva (ERP.md §15) ─────────────────────────────────────
@@ -157,7 +150,6 @@ export class ErpProductsService {
   /** Descarga la plantilla XLSX (blob) desde el backend. */
   bulkTemplate(format: 'xlsx' | 'csv' = 'xlsx'): Observable<Blob> {
     return this.http.get(`${this.apiUrl}/bulk/template?format=${format}`, {
-      headers: this.auth.authHeaders(),
       responseType: 'blob',
     });
   }
@@ -168,9 +160,7 @@ export class ErpProductsService {
     links?: Array<BulkRowLink | null>;
     fileErrors?: BulkImportFileError[];
   }): Observable<ServerValidationResponse> {
-    return this.http.post<ServerValidationResponse>(`${this.apiUrl}/bulk/validate`, payload, {
-      headers: this.auth.authHeaders(),
-    });
+    return this.http.post<ServerValidationResponse>(`${this.apiUrl}/bulk/validate`, payload);
   }
 
   /** Encola la importación (202 Accepted). El worker procesa; hacer polling de job(). */
@@ -184,19 +174,15 @@ export class ErpProductsService {
     return this.http.post<{ jobId: number; status: string; totalRows: number }>(
       `${this.apiUrl}/bulk`,
       payload,
-      { headers: this.auth.authHeaders() },
     );
   }
 
   bulkJob(id: number): Observable<BulkImportJob> {
-    return this.http.get<BulkImportJob>(`${this.apiUrl}/bulk/jobs/${id}`, {
-      headers: this.auth.authHeaders(),
-    });
+    return this.http.get<BulkImportJob>(`${this.apiUrl}/bulk/jobs/${id}`);
   }
 
   bulkJobs(limit = 20): Observable<BulkImportJob[]> {
     return this.http.get<BulkImportJob[]>(`${this.apiUrl}/bulk/jobs`, {
-      headers: this.auth.authHeaders(),
       params: new HttpParams().set('limit', limit),
     });
   }

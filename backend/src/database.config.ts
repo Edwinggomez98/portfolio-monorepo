@@ -13,6 +13,7 @@ import { ErpJobRunEntity } from './infrastructure/adapters/output/persistence/en
 import { ErpAuditOutboxEntity } from './infrastructure/adapters/output/persistence/entities/erp-audit-outbox.entity';
 import { ErpIdempotencyKeyEntity } from './infrastructure/adapters/output/persistence/entities/erp-idempotency-key.entity';
 import { ErpImportJobEntity } from './infrastructure/adapters/output/persistence/entities/erp-import-job.entity';
+import { ErpSessionEntity } from './infrastructure/adapters/output/persistence/entities/erp-session.entity';
 import { ErpInitialSchema1798761600000 } from './migrations/1798761600000-erp-initial-schema';
 import { ErpAuditEventId1798761600001 } from './migrations/1798761600001-erp-audit-event-id';
 import { ErpAuditOutbox1798761600002 } from './migrations/1798761600002-erp-audit-outbox';
@@ -21,6 +22,7 @@ import { ErpImportJobs1798761600004 } from './migrations/1798761600004-erp-impor
 import { ErpImportJobRows1798761600005 } from './migrations/1798761600005-erp-import-job-rows';
 import { PublicTables1798761600006 } from './migrations/1798761600006-public-tables';
 import { ErpIdempotencyRequestHash1798761600007 } from './migrations/1798761600007-erp-idempotency-request-hash';
+import { ErpSessions1798761600008 } from './migrations/1798761600008-erp-sessions';
 
 const ENTITIES = [
   DeviceEntity,
@@ -36,6 +38,7 @@ const ENTITIES = [
   ErpAuditOutboxEntity,
   ErpIdempotencyKeyEntity,
   ErpImportJobEntity,
+  ErpSessionEntity,
 ];
 
 const MIGRATIONS = [
@@ -47,6 +50,7 @@ const MIGRATIONS = [
   ErpImportJobRows1798761600005,
   PublicTables1798761600006,
   ErpIdempotencyRequestHash1798761600007,
+  ErpSessions1798761600008,
 ];
 
 function isLocalHost(host: string): boolean {

@@ -6,6 +6,12 @@ export interface AccessTokenPayload {
   sub: number;
   email: string;
   role: Role;
+  /** Identificador de sesión (sid) vinculado a erp_sessions. */
+  sid: string;
+  /** Emisor del JWT. */
+  iss?: string;
+  /** Audiencia del JWT. */
+  aud?: string;
 }
 
 export interface TokenService {

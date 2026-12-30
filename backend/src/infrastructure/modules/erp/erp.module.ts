@@ -13,7 +13,10 @@ import { ErpJobRunEntity } from '../../adapters/output/persistence/entities/erp-
 import { ErpAuditOutboxEntity } from '../../adapters/output/persistence/entities/erp-audit-outbox.entity';
 import { ErpIdempotencyKeyEntity } from '../../adapters/output/persistence/entities/erp-idempotency-key.entity';
 import { ErpImportJobEntity } from '../../adapters/output/persistence/entities/erp-import-job.entity';
+import { ErpSessionEntity } from '../../adapters/output/persistence/entities/erp-session.entity';
+import { TypeOrmSessionRepository } from '../../adapters/output/persistence/repositories/erp-session.repository';
 
+import { SESSION_REPOSITORY } from '../../../application/ports/output/session-repository.port';
 import { TypeOrmUserRepository } from '../../adapters/output/persistence/repositories/erp-user.repository';
 import { TypeOrmProductRepository } from '../../adapters/output/persistence/repositories/erp-product.repository';
 import { TypeOrmInventoryMoveRepository } from '../../adapters/output/persistence/repositories/erp-inventory-move.repository';
@@ -34,6 +37,7 @@ import { PASSWORD_HASHER } from '../../../application/ports/output/password-hash
 import { TOKEN_SERVICE } from '../../../application/ports/output/token-service.port';
 
 import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case';
+import { RefreshUseCase } from '../../../application/use-cases/auth/refresh.use-case';
 import { ProductsUseCase } from '../../../application/use-cases/catalog/products.use-case';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
 
@@ -64,6 +68,7 @@ const ENTITIES = [
   ErpAuditOutboxEntity,
   ErpIdempotencyKeyEntity,
   ErpImportJobEntity,
+  ErpSessionEntity,
 ];
 
 @Module({
@@ -88,7 +93,9 @@ const ENTITIES = [
     { provide: AUDIT_OUTBOX, useClass: ErpAuditOutboxRepository },
     { provide: PASSWORD_HASHER, useClass: BcryptPasswordHasher },
     { provide: TOKEN_SERVICE, useClass: JwtAccessTokenService },
+    { provide: SESSION_REPOSITORY, useClass: TypeOrmSessionRepository },
     LoginUseCase,
+    RefreshUseCase,
     ProductsUseCase,
     ErpProductsBulkService,
     OrdersUseCase,
@@ -100,6 +107,7 @@ const ENTITIES = [
   exports: [
     USER_REPOSITORY,
     PASSWORD_HASHER,
+    SESSION_REPOSITORY,
     ErpResetService,
   ],
 })

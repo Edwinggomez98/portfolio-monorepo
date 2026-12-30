@@ -15,12 +15,17 @@ import { IS_PUBLIC_KEY } from './public.decorator';
 
 export interface AuthenticatedRequest extends Request {
   erpUser?: { id: number; email: string; role: Role };
+  /** Cookie name del access token (respetado por el guard y el frontend). */
+  accessCookieName?: string;
 }
 
 /**
  * Guard de autenticación y autorización por rol para el ERP.
- * Se aplica a nivel de ruta en los controllers del ERP (no global) para no
- * interferir con la API de la landing, que usa X-API-Key.
+ *
+ * Acepta el access token desde:
+ * 1. Cookie `__Host-erp_access` (o `erp_access` en desarrollo sin HTTPS) — prioritaria.
+ * 2. Cabecera `Authorization: Bearer <token>` sólo si `ERP_AUTH_BEARER_ENABLED=true`.
+ *
  * Verifica siempre en el servidor, nunca en el cliente (ERP.md §6).
  */
 @Injectable()
@@ -38,12 +43,23 @@ export class ErpAuthGuard implements CanActivate {
     if (isPublic) return true;
 
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const header = request.headers['authorization'];
-    if (typeof header !== 'string' || !header.toLowerCase().startsWith('bearer ')) {
-      throw new UnauthorizedException('Falta el token Bearer');
+
+    // 1) Intentar leer el token de la cookie (mismo origen, httpOnly).
+    const cookieToken = this.extractCookieToken(request);
+    let token = cookieToken;
+
+    // 2) Fallback a Bearer sólo si está habilitado (fase de transición).
+    if (!token && this.bearerEnabled()) {
+      const header = request.headers['authorization'];
+      if (typeof header === 'string' && header.toLowerCase().startsWith('bearer ')) {
+        token = header.slice(7).trim();
+      }
     }
 
-    const token = header.slice(7).trim();
+    if (!token) {
+      throw new UnauthorizedException('Falta el token de sesión (cookie o Bearer)');
+    }
+
     let payload;
     try {
       payload = await this.tokens.verify(token);
@@ -51,7 +67,13 @@ export class ErpAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token inválido o expirado');
     }
 
+    // Verificar audiencia (aud). Si no coincide → 401 (F1-01 aceptación).
+    if (payload.aud && payload.aud !== this.expectedAudience()) {
+      throw new UnauthorizedException('Audiencia del token no válida');
+    }
+
     request.erpUser = { id: payload.sub, email: payload.email, role: payload.role };
+    request.accessCookieName = this.cookieName();
 
     const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
       context.getHandler(),
@@ -62,5 +84,26 @@ export class ErpAuthGuard implements CanActivate {
     }
 
     return true;
+  }
+
+  private cookieName(): string {
+    const isSecure = process.env.NODE_ENV === 'production';
+    return isSecure ? '__Host-erp_access' : 'erp_access';
+  }
+
+  private extractCookieToken(request: Request): string | undefined {
+    const header = request.headers.cookie;
+    if (!header) return undefined;
+    const name = this.cookieName();
+    const match = header.match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`));
+    return match ? match[1] : undefined;
+  }
+
+  private bearerEnabled(): boolean {
+    return process.env.ERP_AUTH_BEARER_ENABLED === 'true';
+  }
+
+  private expectedAudience(): string {
+    return process.env.ERP_AUTH_AUDIENCE || 'erp-frontend';
   }
 }

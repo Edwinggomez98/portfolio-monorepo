@@ -31,6 +31,7 @@ import {
 
 import type { Response } from 'express';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
+import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
 import { ErpProductsBulkService } from './erp-products.bulk.service';
@@ -129,7 +130,7 @@ export class ListImportJobsQueryDto {
 // Ruta propia ('erp/products/bulk') para no colisionar con ':id' (ParseIntPipe)
 // del controller principal de productos.
 @Controller('erp/products/bulk')
-@UseGuards(ErpAuthGuard)
+@UseGuards(ErpAuthGuard, ErpCsrfGuard)
 export class ErpProductsBulkController {
   constructor(private readonly bulk: ErpProductsBulkService) { }
 

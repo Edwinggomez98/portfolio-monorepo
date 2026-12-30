@@ -1,6 +1,7 @@
 import { Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
+import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { ErpResetService } from './erp-reset.service';
 
@@ -12,7 +13,7 @@ import { ErpResetService } from './erp-reset.service';
 @ApiTags('erp/reset')
 @ApiBearerAuth()
 @Controller('erp/reset')
-@UseGuards(ErpAuthGuard)
+@UseGuards(ErpAuthGuard, ErpCsrfGuard)
 @Roles('admin')
 export class ErpResetController {
   constructor(private readonly reset: ErpResetService) { }

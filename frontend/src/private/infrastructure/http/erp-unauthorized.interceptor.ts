@@ -1,8 +1,8 @@
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { throwError } from 'rxjs';
-import { catchError } from 'rxjs/operators';
+import { Observable, throwError } from 'rxjs';
+import { catchError, switchMap, tap } from 'rxjs/operators';
 import { environment } from '../../../environments/environment';
 import { ErpAuthService } from '../services/erp-auth.service';
 
@@ -11,53 +11,72 @@ const EXCLUDED_PATHS = [
   '/erp/auth/demo-credentials',
   '/erp/auth/wake',
   '/erp/auth/me',
+  '/erp/auth/logout',
+  '/erp/auth/refresh',
 ];
 
 /**
- * Interceptor de 401 para el ERP (API /api/erp/*).
+ * Interceptor de respuestas del ERP (/api/erp/*).
  *
- * Escenario típico: el backend se apaga y arranca de nuevo (redeploy, cold
- * start de Render, reset de demo con otra DB): el JWT guardado en localStorage
- * ya no es aceptado (401 Unauthorized). Sin esto, el frontend mantenía el
- * token "válido" en memoria y TODAS las peticiones siguientes fallaban con 401
- * hasta hacer logout manual.
+ * F1-04/F1-05: distingue 401 de error de red y hace refresh rotativo con
+ * single-flight (una sola petición de refresh aunque lleguen varios 401 a la
+ * vez) y un máximo de un reintento de la petición original.
  *
- * Comportamiento:
- * - 401 en una ruta autenticada del ERP → limpia la sesión (token, email, rol)
- *   y redirige a /erp/login con `reason=session_expired`.
- * - Excluye los endpoints públicos de auth (login, demo-credentials, wake):
- *   un 401 del login es credenciales incorrectas, no sesión expirada.
- * - Excluye `/erp/auth/me`: es la propia comprobación de sesión; la guard
- *   limpia la sesión cuando devuelve 401.
- * - Idempotente: si varias peticiones fallan a la vez con 401, `auth.logout()`
- *   deja `isAuthenticated=false`, así que las demás no vuelven a redirigir.
- * - En el login, `reason=session_expired` muestra el aviso de sesión expirada.
+ * - 401 en ruta autenticada → intenta refresh (cookie httpOnly).
+ *   - Refresh OK → repite la petición original una vez.
+ *   - Refresh falla (401/409/red) → cierra sesión y redirige a login.
+ * - Error de red (0, timeout, 503…) → NO cierra sesión; propaga el error.
+ * - Excluye endpoints públicos de auth, /me y /refresh.
  */
 export const erpUnauthorizedInterceptor: HttpInterceptorFn = (req, next) => {
-  if (!req.url.startsWith(`${environment.apiUrl}/erp/`)) {
+  if (!req.url.startsWith(`${environment.erpApiUrl}/erp/`)) {
     return next(req);
   }
 
   const auth = inject(ErpAuthService);
   const router = inject(Router);
 
+  // Single-flight del refresh: compartido entre peticiones concurrentes.
+  let refreshInFlight: Observable<{ ok: boolean }> | null = null;
+
+  const isExcluded = EXCLUDED_PATHS.some((path) => req.url.includes(path));
+
   return next(req).pipe(
     catchError((error: unknown) => {
-      if (
-        error instanceof HttpErrorResponse &&
-        error.status === 401 &&
-        !EXCLUDED_PATHS.some((path) => req.url.includes(path)) &&
-        auth.isAuthenticated
-      ) {
-        auth.logout();
-        if (!router.url.startsWith('/erp/login')) {
-          void router.navigate(['/erp/login'], {
-            queryParams: { reason: 'session_expired' },
-            replaceUrl: true,
-          });
-        }
+      if (!(error instanceof HttpErrorResponse) || error.status !== 401 || isExcluded) {
+        return throwError(() => error);
       }
-      return throwError(() => error);
+
+      // Solo actuar si hay sesión activa.
+      if (!auth.isAuthenticated) {
+        return throwError(() => error);
+      }
+
+      // Iniciar (o reusar) el refresh en vuelo.
+      if (!refreshInFlight) {
+        refreshInFlight = auth.refresh().pipe(
+          tap(() => { refreshInFlight = null; }),
+          catchError((err) => {
+            refreshInFlight = null;
+            return throwError(() => err);
+          }),
+        );
+      }
+
+      return refreshInFlight.pipe(
+        switchMap(() => next(req)), // reintentar la petición original una vez
+        catchError((refreshErr) => {
+          // Refresh falló: cerrar sesión y redirigir.
+          auth.clearSession();
+          if (!router.url.startsWith('/erp/login')) {
+            void router.navigate(['/erp/login'], {
+              queryParams: { reason: 'session_expired' },
+              replaceUrl: true,
+            });
+          }
+          return throwError(() => refreshErr);
+        }),
+      );
     }),
   );
 };

@@ -7,6 +7,7 @@
 export const environment = {
   production: false,
   apiUrl: 'http://localhost:3000/api',
+  erpApiUrl: '/api',
   apiKey: '<API_KEY desde frontend/.env>',
   formspreeId: '<FORMSPREE_ID desde frontend/.env o Vercel>',
 };

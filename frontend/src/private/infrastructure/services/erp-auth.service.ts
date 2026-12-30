@@ -1,16 +1,11 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, map, of, tap, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ErpRole } from '../../domain/models/erp.model';
 
-const TOKEN_KEY = 'erp_access_token';
-const USER_KEY = 'erp_user';
-const INSTANCE_KEY = 'erp_backend_instance';
-
 export interface WakeResponse {
   ok: boolean;
-  /** Id de la instancia del backend (cambia al reiniciar/redeploy). */
   instanceId?: string;
   startedAt?: string;
 }
@@ -22,9 +17,10 @@ export interface ErpMeResponse {
 }
 
 export interface LoginResponse {
-  accessToken: string;
+  sid: string;
   role: ErpRole;
   email: string;
+  user: { id: number; email: string; role: ErpRole };
   demoMode: boolean;
 }
 
@@ -35,52 +31,39 @@ export interface DemoCredentialsResponse {
 }
 
 /**
- * Autenticación del ERP en el frontend.
- * El token se guarda solo para usarlo en el header; TODA autorización real
- * se hace en el backend (ERP.md §6).
+ * Autenticación del ERP en el frontend (Fase 1: cookies same-origin, sin localStorage).
+ *
+ * - /me es la única fuente de identidad (signal `user`).
+ * - Las cookies httpOnly (__Host-erp_access / __Secure-erp_refresh) llevan el token;
+ *   el frontend no gestiona tokens en JavaScript.
+ * - No hay authHeaders(): el navegador envía la cookie automáticamente en peticiones
+ *   same-origin.
+ * - Se distingue 401 (sesión expirada → logout) de error de red (no cierra sesión).
  */
 @Injectable({ providedIn: 'root' })
 export class ErpAuthService {
   private http = inject(HttpClient);
-  private apiUrl = `${environment.apiUrl}/erp/auth`;
 
-  readonly token = signal<string | null>(this.readToken());
-  readonly email = signal<string | null>(this.readEmail());
-  readonly role = signal<ErpRole | null>(this.readRole());
+  // Usa erpApiUrl (mismo origen, cookies) para /erp/auth/*
+  private apiUrl = `${environment.erpApiUrl}/erp/auth`;
+
+  /** Usuario autenticado según /me. null = no autenticado. */
+  readonly user = signal<ErpMeResponse | null>(null);
 
   get isAuthenticated(): boolean {
-    return !!this.token();
+    return this.user() !== null;
   }
 
   get isAdmin(): boolean {
-    return this.role() === 'admin';
+    return this.user()?.role === 'admin';
   }
 
-  authHeaders(): HttpHeaders {
-    const token = this.token();
-    return token ? new HttpHeaders({ Authorization: `Bearer ${token}` }) : new HttpHeaders();
-  }
-
-  login(email: string, password: string): Observable<LoginResponse> {
-    return this.http
-      .post<LoginResponse>(`${this.apiUrl}/login`, { email, password })
-      .pipe(
-        tap((res) => {
-          this.setSession(res);
-          this.rememberBackendInstance();
-        }),
-      );
-  }
-
+  /** Credenciales de demo (público, sin sesión). */
   demoCredentials(): Observable<DemoCredentialsResponse> {
     return this.http.get<DemoCredentialsResponse>(`${this.apiUrl}/demo-credentials`);
   }
 
-  /**
-   * Ping ligero para detectar cuándo el backend terminó de arrancar (cold start).
-   * Timeout corto: si el servidor está dormido, falla rápido y el loader reintenta.
-   * Devuelve `instanceId`/`startedAt` para detectar reinicios del backend.
-   */
+  /** Ping ligero para detectar cuándo el backend terminó de arrancar (cold start). */
   wake(timeoutMs = 4000): Observable<WakeResponse> {
     return this.http
       .get<WakeResponse>(`${this.apiUrl}/wake`)
@@ -88,125 +71,67 @@ export class ErpAuthService {
   }
 
   /**
-   * Auth check: valida el token guardado contra `/erp/auth/me` en el backend.
-   *
-   * - 200 → sesión válida (refresca email/rol con lo que dice el servidor).
-   * - 401 u otro error → la sesión NO es válida: limpia el token local y
-   *   devuelve `false` (nunca lanza) para que el guard redirija a login.
+   * Login: el backend establece las cookies httpOnly. El frontend solo guarda
+   * lo que devuelve /me (no hay token en localStorage).
    */
-  validateSession(): Observable<boolean> {
-    if (!this.token()) return of(false);
+  login(email: string, password: string): Observable<LoginResponse> {
     return this.http
-      .get<ErpMeResponse>(`${this.apiUrl}/me`, { headers: this.authHeaders() })
+      .post<LoginResponse>(`${this.apiUrl}/login`, { email, password })
       .pipe(
-        tap((me) => this.persistUser(me.email, me.role)),
-        map(() => true),
-        catchError(() => {
-          this.logout();
-          return of(false);
+        tap((res) => {
+          if (res.user) this.user.set(res.user);
         }),
       );
   }
 
   /**
-   * Auth check completo para guard/rutas: valida el token contra `/me`
-   * (fuente de verdad del backend). Si `/me` falla (401, reinstancia, sesión
-   * inexistente) limpia el token local y devuelve `false`.
-   *
-   * `validateSession()` ya se llama en cada navegación protegida, así que un
-   * reinicio del backend se detecta sin depender de `instanceId`.
+   * Auth check contra /me. Única fuente de verdad.
+   * - 200 → sesión válida (actualiza user signal).
+   * - 401 → sesión expirada: limpia y devuelve false.
+   * - Error de red / timeout → NO cierra sesión (devuelve false sin lanzar),
+   *   para que el guard/Interceptor distingan 401 de red.
    */
-  ensureValidSession(): Observable<boolean> {
-    return this.validateSession();
+  validateSession(): Observable<boolean> {
+    return this.http
+      .get<ErpMeResponse>(`${this.apiUrl}/me`)
+      .pipe(
+        tap((me) => this.user.set(me)),
+        map(() => true),
+        catchError((err: unknown) => {
+          const status = err instanceof HttpErrorResponse ? err.status : 0;
+          if (status === 401) {
+            this.logout();
+          }
+          // Error de red (0, timeout, etc.): no cierra sesión.
+          return of(false);
+        }),
+      );
   }
 
-  /**
-   * Comprueba si la instancia del backend cambió desde el último login
-   * (`instanceId` de `/erp/auth/wake`). Devuelve `true` si NO cambió (o si el
-   * wake no responde: sin info no se cierra sesión); `false` si cambió.
-   * El llamador debe re-validar contra `/me`. No lanza.
-   */
-  backendInstanceChanged(): Observable<boolean> {
-    if (!this.token()) return of(true);
-    const known = this.readInstanceId();
-    return this.wake(4000).pipe(
-      map((res) => res?.instanceId ?? null),
-      map((instanceId) => {
-        if (!instanceId) return false;
-        const changed = !!known && instanceId !== known;
-        this.writeInstanceId(instanceId);
-        return changed;
+  /** Rotación de refresh token: llama a /auth/refresh (la cookie httpOnly viaja sola). */
+  refresh(): Observable<{ ok: boolean }> {
+    return this.http
+      .post<{ ok: boolean }>(`${this.apiUrl}/refresh`, {})
+      .pipe(
+        map(() => ({ ok: true } as const)),
+        catchError(() => of({ ok: false } as const)),
+      );
+  }
+
+  /** Logout: llama a /auth/logout y limpia el signal de usuario. */
+  logout(): Observable<void> {
+    return this.http.post<void>(`${this.apiUrl}/logout`, {}).pipe(
+      tap(() => this.user.set(null)),
+      catchError(() => {
+        // Aunque falle la petición, limpiamos la sesión local.
+        this.user.set(null);
+        return of(undefined as unknown as void);
       }),
-      catchError(() => of(false)),
     );
   }
 
-  /** Guarda el instanceId del backend tras un login exitoso. */
-  rememberBackendInstance(): void {
-    this.wake(4000)
-      .pipe(
-        tap((res) => {
-          if (res?.instanceId) this.writeInstanceId(res.instanceId);
-        }),
-        catchError(() => of(null)),
-      )
-      .subscribe();
-  }
-
-  private persistUser(email: string, role: ErpRole): void {
-    localStorage.setItem(USER_KEY, JSON.stringify({ email, role }));
-    this.email.set(email);
-    this.role.set(role);
-  }
-
-  private readInstanceId(): string | null {
-    return localStorage.getItem(INSTANCE_KEY);
-  }
-
-  private writeInstanceId(instanceId: string): void {
-    localStorage.setItem(INSTANCE_KEY, instanceId);
-  }
-
-  logout(): void {
-    this.clearSession();
-  }
-
-  private setSession(res: LoginResponse): void {
-    localStorage.setItem(TOKEN_KEY, res.accessToken);
-    localStorage.setItem(USER_KEY, JSON.stringify({ email: res.email, role: res.role }));
-    this.token.set(res.accessToken);
-    this.email.set(res.email);
-    this.role.set(res.role);
-  }
-
-  private clearSession(): void {
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
-    localStorage.removeItem(INSTANCE_KEY);
-    this.token.set(null);
-    this.email.set(null);
-    this.role.set(null);
-  }
-
-  private readToken(): string | null {
-    return localStorage.getItem(TOKEN_KEY);
-  }
-
-  private readEmail(): string | null {
-    try {
-      const raw = localStorage.getItem(USER_KEY);
-      return raw ? JSON.parse(raw).email : null;
-    } catch {
-      return null;
-    }
-  }
-
-  private readRole(): ErpRole | null {
-    try {
-      const raw = localStorage.getItem(USER_KEY);
-      return raw ? JSON.parse(raw).role : null;
-    } catch {
-      return null;
-    }
+  /** Limpia el signal de usuario (llamado por el interceptor ante 401). */
+  clearSession(): void {
+    this.user.set(null);
   }
 }

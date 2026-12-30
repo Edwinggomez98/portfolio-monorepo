@@ -20,6 +20,32 @@ const USE_POSTGRES = VERIFY_DB === 'postgres' || process.argv.includes('--postgr
 const PORT = 3999;
 let passed = 0;
 
+// ── Cookie jar mínima (sin dependencias) ──────────────────────────────────
+const cookieJar = {};
+
+function setCookiesFromResponse(res) {
+  const setCookie = res.headers['set-cookie'];
+  if (!setCookie) return;
+  const headers = Array.isArray(setCookie) ? setCookie : [setCookie];
+  for (const header of headers) {
+    const match = header.match(/^([^=]+)=([^;]*);?/);
+    if (match) {
+      cookieJar[match[1].trim()] = match[2];
+    }
+  }
+}
+
+function cookieHeader() {
+  const entries = Object.entries(cookieJar);
+  return entries.length ? entries.map(([k, v]) => `${k}=${v}`).join('; ') : undefined;
+}
+
+function csrfToken() {
+  const isSecure = process.env.NODE_ENV === 'production';
+  const name = isSecure ? '__Host-erp_csrf' : 'erp_csrf';
+  return cookieJar[name];
+}
+
 function setupEnv() {
   if (USE_POSTGRES) {
     process.env.NODE_ENV = process.env.NODE_ENV || 'development';
@@ -30,9 +56,13 @@ function setupEnv() {
     process.env.DEMO_PASSWORD = 'j3kl12j53425a';
     process.env.ERP_ADMIN_EMAIL = process.env.ERP_ADMIN_EMAIL || 'admin@erp.demo';
     process.env.ERP_JWT_SECRET = process.env.ERP_JWT_SECRET || 'test-erp-secret';
-    process.env.ERP_JWT_TTL = process.env.ERP_JWT_TTL || '1h';
+    process.env.ERP_JWT_TTL = process.env.ERP_JWT_TTL || '15m';
     process.env.ERP_TAX_RATE = process.env.ERP_TAX_RATE || '16';
     process.env.ERP_CURRENCY = process.env.ERP_CURRENCY || 'USD';
+    process.env.ERP_AUTH_ISSUER = process.env.ERP_AUTH_ISSUER || 'erp-portfolio';
+    process.env.ERP_AUTH_AUDIENCE = process.env.ERP_AUTH_AUDIENCE || 'erp-frontend';
+    // F1-07: Bearer retirado; solo cookies same-origin.
+    process.env.ERP_AUTH_BEARER_ENABLED = 'false';
     process.env.ALLOW_RESET = 'true';
     process.env.DB_SYNCHRONIZE = 'false';
     process.env.DB_LOGGING = process.env.DB_LOGGING || 'false';
@@ -55,9 +85,13 @@ function setupEnv() {
   process.env.DEMO_PASSWORD = 'j3kl12j53425a';
   process.env.ERP_ADMIN_EMAIL = 'admin@erp.demo';
   process.env.ERP_JWT_SECRET = 'test-erp-secret';
-  process.env.ERP_JWT_TTL = '1h';
+  process.env.ERP_JWT_TTL = '15m';
   process.env.ERP_TAX_RATE = '16';
   process.env.ERP_CURRENCY = 'USD';
+  process.env.ERP_AUTH_ISSUER = 'erp-portfolio';
+  process.env.ERP_AUTH_AUDIENCE = 'erp-frontend';
+  // F1-07: Bearer retirado; solo cookies same-origin.
+  process.env.ERP_AUTH_BEARER_ENABLED = 'false';
   process.env.ALLOW_RESET = 'true';
   // Evita que TypeORM intente synchronize contra pg-mem; usamos migraciones.
   process.env.DB_SYNCHRONIZE = 'false';
@@ -113,6 +147,7 @@ function installPgMem() {
 
 function request(method, url, body, headers = {}) {
   const payload = body ? JSON.stringify(body) : null;
+  const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
   const opts = {
     method,
     path: url,
@@ -120,6 +155,9 @@ function request(method, url, body, headers = {}) {
     port: PORT,
     headers: {
       'Content-Type': 'application/json',
+      'Origin': 'http://localhost:4200',
+      ...(cookieHeader() ? { 'Cookie': cookieHeader() } : {}),
+      ...(isMutating && csrfToken() ? { 'X-CSRF-Token': csrfToken() } : {}),
       ...(payload ? { 'Content-Length': Buffer.byteLength(payload) } : {}),
       ...headers,
     },
@@ -129,6 +167,7 @@ function request(method, url, body, headers = {}) {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
+        setCookiesFromResponse(res);
         const text = Buffer.concat(chunks).toString('utf8');
         let json = null;
         try {
@@ -136,7 +175,7 @@ function request(method, url, body, headers = {}) {
         } catch {
           json = text;
         }
-        resolve({ status: res.statusCode, body: json });
+        resolve({ status: res.statusCode, body: json, headers: res.headers });
       });
     });
     req.on('error', reject);
@@ -148,12 +187,16 @@ function request(method, url, body, headers = {}) {
 /** Igual que `request` pero devuelve el buffer crudo (descarga de plantillas). */
 function requestRaw(method, url, body, headers = {}) {
   const payload = body ? JSON.stringify(body) : null;
+  const isMutating = ['POST', 'PATCH', 'PUT', 'DELETE'].includes(method);
   const opts = {
     method,
     path: url,
     host: '127.0.0.1',
     port: PORT,
     headers: {
+      'Origin': 'http://localhost:4200',
+      ...(cookieHeader() ? { 'Cookie': cookieHeader() } : {}),
+      ...(isMutating && csrfToken() ? { 'X-CSRF-Token': csrfToken() } : {}),
       ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
       ...headers,
     },
@@ -163,8 +206,10 @@ function requestRaw(method, url, body, headers = {}) {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => {
+        setCookiesFromResponse(res);
         resolve({ status: res.statusCode, headers: res.headers, buffer: Buffer.concat(chunks) });
       });
+
     });
     req.on('error', reject);
     if (payload) req.write(payload);
@@ -181,7 +226,8 @@ function assert(cond, msg) {
   console.log('✓', msg);
 }
 
-const bearer = (token) => ({ Authorization: `Bearer ${token}` });
+// F1-07: las cookies viajan automáticamente via cookieHeader(); no se necesita Bearer.
+const bearer = () => ({});
 
 (async () => {
   setupEnv();
@@ -219,20 +265,19 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       email: 'admin@erp.demo',
       password: 'j3kl12j53425a',
     });
-    assert(loginAdmin.status === 200 && !!loginAdmin.body.accessToken, 'login admin OK');
-    const adminToken = loginAdmin.body.accessToken;
-    assert(loginAdmin.body.role === 'admin', 'rol admin correcto');
+    assert(loginAdmin.status === 200, 'login admin OK (cookies establecidas)');
+    assert(loginAdmin.body.user.role === 'admin', 'rol admin correcto');
+    // Las cookies viajan automáticamente en las siguientes peticiones (cookieHeader).
 
     const loginSeller = await request('POST', '/api/erp/auth/login', {
       email: 'seller@erp.demo',
       password: 'j3kl12j53425a',
     });
-    assert(loginSeller.status === 200 && loginSeller.body.role === 'seller', 'login seller OK');
-    const sellerToken = loginSeller.body.accessToken;
+    assert(loginSeller.status === 200 && loginSeller.body.user.role === 'seller', 'login seller OK');
 
-    const me = await request('GET', '/api/erp/auth/me', null, bearer(adminToken));
-    assert(me.status === 200 && me.body.role === 'admin', '/erp/auth/me devuelve usuario autenticado');
-    const adminId = me.body.id;
+    const me = await request('GET', '/api/erp/auth/me', null, bearer());
+    assert(me.status === 200 && me.body.user.role === 'admin', '/erp/auth/me devuelve usuario autenticado');
+    const adminId = me.body.user.id;
 
     const badLogin = await request('POST', '/api/erp/auth/login', {
       email: 'admin@erp.demo',
@@ -246,34 +291,34 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     // 4) RBAC: seller no crea productos, no ve facturas/auditoría
     const sellerCreate = await request('POST', '/api/erp/products', {
       sku: 'SELL-1', name: 'No permitido', priceCents: 100, stock: 1,
-    }, bearer(sellerToken));
+    }, bearer());
     assert(sellerCreate.status === 403, 'seller no puede crear productos → 403');
-    const sellerInv = await request('GET', '/api/erp/invoices', null, bearer(sellerToken));
+    const sellerInv = await request('GET', '/api/erp/invoices', null, bearer());
     assert(sellerInv.status === 403, 'seller no puede ver facturas → 403');
-    const sellerAudit = await request('GET', '/api/erp/audit', null, bearer(sellerToken));
+    const sellerAudit = await request('GET', '/api/erp/audit', null, bearer());
     assert(sellerAudit.status === 403, 'seller no puede ver auditoría → 403');
 
     // 5) Productos: seed 5, listado paginado, crear con stock inicial y movimiento IN real
-    const products = await request('GET', '/api/erp/products', null, bearer(adminToken));
+    const products = await request('GET', '/api/erp/products', null, bearer());
     assert(
       products.status === 200 && products.body.total === 5 && products.body.items.length === 5,
       'listado paginado de productos (5 del seed)',
     );
-    const page1 = await request('GET', '/api/erp/products?limit=2&offset=0', null, bearer(adminToken));
+    const page1 = await request('GET', '/api/erp/products?limit=2&offset=0', null, bearer());
     assert(
       page1.status === 200 && page1.body.items.length === 2 && page1.body.total === 5,
       'paginación: limit=2 devuelve 2 items y total=5',
     );
-    const page3 = await request('GET', '/api/erp/products?limit=2&offset=4', null, bearer(adminToken));
+    const page3 = await request('GET', '/api/erp/products?limit=2&offset=4', null, bearer());
     assert(page3.status === 200 && page3.body.items.length === 1, 'paginación: offset=4 devuelve el resto (1)');
-    const searched = await request('GET', '/api/erp/products?search=lap', null, bearer(adminToken));
+    const searched = await request('GET', '/api/erp/products?search=lap', null, bearer());
     assert(
       searched.status === 200 && searched.body.total === 1 && searched.body.items[0].sku === 'LAP-001',
       'búsqueda por SKU/nombre (ILIKE, insensible a mayúsculas)',
     );
-    const badLimit = await request('GET', '/api/erp/products?limit=9999', null, bearer(adminToken));
+    const badLimit = await request('GET', '/api/erp/products?limit=9999', null, bearer());
     assert(badLimit.status === 400, 'limit por encima del máximo (200) → 400');
-    const summary = await request('GET', '/api/erp/products/summary', null, bearer(adminToken));
+    const summary = await request('GET', '/api/erp/products/summary', null, bearer());
     assert(
       summary.status === 200 && summary.body.total === 5 && Array.isArray(summary.body.lowStock),
       'summary devuelve total y lowStock del catálogo',
@@ -281,7 +326,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
     const seedProduct = products.body.items.find((p) => p.sku === 'LAP-001');
     assert(seedProduct.stock === 11, 'la venta de ejemplo del seed descontó stock (12 → 11)');
-    const seedMoves = await request('GET', `/api/erp/products/${seedProduct.id}/moves`, null, bearer(adminToken));
+    const seedMoves = await request('GET', `/api/erp/products/${seedProduct.id}/moves`, null, bearer());
     assert(
       seedMoves.body.some((m) => m.type === 'OUT' && m.reason.includes('Venta demo')),
       'libro mayor del seed registra el movimiento OUT de la venta demo',
@@ -289,12 +334,12 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
     const created = await request('POST', '/api/erp/products', {
       sku: ' test-100 ', name: ' Producto Test ', description: 'x', priceCents: 5000, stock: 3, minStock: 1,
-    }, bearer(adminToken));
+    }, bearer());
     assert(created.status === 201 && created.body.sku === 'TEST-100', 'admin crea producto (SKU normalizado)');
     assert(created.body.name === 'Producto Test', 'nombre normalizado (trim)');
     assert(created.body.priceCents === 5000, 'precio en centavos (entero)');
 
-    const initialMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer(adminToken));
+    const initialMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer());
     assert(
       initialMoves.body.length === 1 &&
       initialMoves.body[0].type === 'IN' &&
@@ -305,49 +350,49 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
     const dup = await request('POST', '/api/erp/products', {
       sku: 'TEST-100', name: 'Dup', priceCents: 100, stock: 1,
-    }, bearer(adminToken));
+    }, bearer());
     assert(dup.status === 409, 'SKU duplicado → 409');
 
     const badSku = await request('POST', '/api/erp/products', {
       sku: 'bad sku!', name: 'Bad', priceCents: 100, stock: 1,
-    }, bearer(adminToken));
+    }, bearer());
     assert(badSku.status === 400, 'SKU inválido → 400');
 
-    const missing = await request('GET', '/api/erp/products/99999', null, bearer(adminToken));
+    const missing = await request('GET', '/api/erp/products/99999', null, bearer());
     assert(missing.status === 404, 'producto inexistente → 404');
 
     // 6) Ajustes manuales de stock (IN/OUT) atómicos y auditados
     const adjustOut = await request('POST', `/api/erp/products/${created.body.id}/stock`, {
       type: 'OUT', qty: 1, reason: 'Merma',
-    }, bearer(adminToken));
+    }, bearer());
     assert(adjustOut.status === 200 && adjustOut.body.stock === 2, 'ajuste OUT descuenta stock (3 → 2)');
     const adjustIn = await request('POST', `/api/erp/products/${created.body.id}/stock`, {
       type: 'IN', qty: 5, reason: 'Reposición proveedor',
-    }, bearer(adminToken));
+    }, bearer());
     assert(adjustIn.status === 200 && adjustIn.body.stock === 7, 'ajuste IN repone stock (2 → 7)');
     const adjustTooMuch = await request('POST', `/api/erp/products/${created.body.id}/stock`, {
       type: 'OUT', qty: 999, reason: 'Imposible',
-    }, bearer(adminToken));
+    }, bearer());
     assert(adjustTooMuch.status === 409 && adjustTooMuch.body.details?.available === 7, 'ajuste OUT sin stock → 409');
 
     // 7) Pedidos: stock insuficiente 409, creación atómica descuenta y registra OUT
     const tooMuch = await request('POST', '/api/erp/orders', {
       customerName: 'Cliente X',
       lines: [{ productId: created.body.id, qty: 99 }],
-    }, bearer(sellerToken));
+    }, bearer());
     assert(tooMuch.status === 409 && tooMuch.body.details?.available === 7, 'stock insuficiente → 409 con detalle');
 
     const order = await request('POST', '/api/erp/orders', {
       customerName: 'Cliente Y',
       lines: [{ productId: created.body.id, qty: 2 }],
-    }, bearer(sellerToken));
+    }, bearer());
     assert(order.status === 201 && order.body.status === 'PENDING', 'seller crea pedido PENDING');
     assert(order.body.totalCents === 10000, 'total calculado (2 × 5000)');
 
-    const afterOrder = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    const afterOrder = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer());
     assert(afterOrder.body.stock === 5, 'stock descontado (7 - 2 = 5)');
 
-    const orderMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer(sellerToken));
+    const orderMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer());
     assert(
       orderMoves.status === 200 &&
       orderMoves.body.some((m) => m.type === 'OUT' && m.qty === 2 && m.refOrderId === order.body.id),
@@ -355,16 +400,16 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     );
 
     // 8) Transiciones: solo admin, máquina de estados, factura atómica
-    const sellerTransition = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, bearer(sellerToken));
+    const sellerTransition = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, bearer());
     assert(sellerTransition.status === 403, 'seller no puede cambiar estado → 403');
 
-    const invalid = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'SHIPPED' }, bearer(adminToken));
+    const invalid = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'SHIPPED' }, bearer());
     assert(invalid.status === 422, 'transición inválida PENDING→SHIPPED → 422');
 
-    const paid = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, bearer(adminToken));
+    const paid = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'PAID' }, bearer());
     assert(paid.status === 200 && paid.body.status === 'PAID', 'pedido pasa a PAID');
 
-    const invoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer(adminToken));
+    const invoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer());
     assert(invoice.status === 200 && invoice.body && invoice.body.number === 1, 'factura emitida con número consecutivo (#1)');
     assert(
       invoice.body.subtotalCents === 10000 &&
@@ -373,41 +418,41 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       'impuestos calculados (16%) y totales congelados',
     );
 
-    const sellerInvoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer(sellerToken));
+    const sellerInvoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer());
     assert(sellerInvoice.status === 403, 'seller no puede ver la factura del pedido → 403');
 
-    const adminInvoices = await request('GET', '/api/erp/invoices', null, bearer(adminToken));
+    const adminInvoices = await request('GET', '/api/erp/invoices', null, bearer());
     assert(adminInvoices.status === 200 && adminInvoices.body.length === 1 && adminInvoices.body[0].number === 1, 'admin lista facturas');
-    const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body[0].id}`, null, bearer(sellerToken));
+    const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body[0].id}`, null, bearer());
     assert(sellerInvoiceById.status === 403, 'seller no puede ver factura por id → 403');
 
-    const refunded = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'REFUNDED' }, bearer(adminToken));
+    const refunded = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'REFUNDED' }, bearer());
     assert(refunded.status === 200 && refunded.body.status === 'REFUNDED', 'PAID→REFUNDED permitido');
-    const afterRefund = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'SHIPPED' }, bearer(adminToken));
+    const afterRefund = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'SHIPPED' }, bearer());
     assert(afterRefund.status === 422, 'REFUNDED→SHIPPED rechazado (422)');
 
     // 9) Cancelar PENDING repone stock y deja movimiento IN
     const order2 = await request('POST', '/api/erp/orders', {
       customerName: 'Cliente Z',
       lines: [{ productId: created.body.id, qty: 3 }],
-    }, bearer(sellerToken));
+    }, bearer());
     assert(order2.status === 201, 'segundo pedido creado');
-    const stockAfterOrder2 = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    const stockAfterOrder2 = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer());
     assert(stockAfterOrder2.body.stock === 2, 'stock 5 - 3 = 2');
-    const cancelled = await request('POST', `/api/erp/orders/${order2.body.id}/status`, { status: 'CANCELLED' }, bearer(adminToken));
+    const cancelled = await request('POST', `/api/erp/orders/${order2.body.id}/status`, { status: 'CANCELLED' }, bearer());
     assert(cancelled.status === 200 && cancelled.body.status === 'CANCELLED', 'PENDING→CANCELLED permitido');
-    const stockAfterCancel = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    const stockAfterCancel = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer());
     assert(stockAfterCancel.body.stock === 5, 'cancelación repone stock (2 + 3 = 5)');
-    const cancelMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer(adminToken));
+    const cancelMoves = await request('GET', `/api/erp/products/${created.body.id}/moves`, null, bearer());
     assert(
       cancelMoves.body.some((m) => m.type === 'IN' && m.qty === 3 && m.refOrderId === order2.body.id && m.createdBy === adminId),
       'cancelación registra movimiento IN con actor admin',
     );
 
     // 10) Archivar = soft delete (luego se verifica en auditoría)
-    const archive = await request('DELETE', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
+    const archive = await request('DELETE', `/api/erp/products/${created.body.id}`, null, bearer());
     assert(archive.status === 204, 'archivar producto → 204');
-    const listAfter = await request('GET', '/api/erp/products', null, bearer(adminToken));
+    const listAfter = await request('GET', '/api/erp/products', null, bearer());
     assert(
       listAfter.body.items.length === 5 && !listAfter.body.items.some((p) => p.id === created.body.id),
       'producto archivado no aparece en listado paginado',
@@ -464,7 +509,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     // 11) Auditoría (forzar flush del outbox para volcar los eventos encolados)
     const { ErpAuditQueueService } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-audit-queue.service'));
     await app.get(ErpAuditQueueService).flush();
-    const audit = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+    const audit = await request('GET', '/api/erp/audit', null, bearer());
     const actions = audit.body.map((a) => a.action);
     assert(
       ['LOGIN', 'PRODUCT_CREATE', 'STOCK_ADJUST', 'ORDER_CREATE', 'ORDER_STATUS', 'INVOICE_ISSUE', 'PRODUCT_ARCHIVE'].every((a) =>
@@ -537,8 +582,8 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     assert(got429, 'rate limit en /login devuelve 429');
 
     // 12c) Idempotency-Key en POST /orders: un reintento no duplica el pedido
-    const beforeIdem = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer(adminToken));
-    const idemHeaders = { ...bearer(sellerToken), 'Idempotency-Key': 'verify-key-1' };
+    const beforeIdem = await request('GET', `/api/erp/products/${created.body.id}`, null, bearer());
+    const idemHeaders = { ...bearer(), 'Idempotency-Key': 'verify-key-1' };
     const idem1 = await request('POST', '/api/erp/orders', {
       customerName: 'Cliente Idem',
       lines: [{ productId: created.body.id, qty: 1 }],
@@ -553,9 +598,9 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       idemOk = true;
       stockBeforeIdem = beforeIdem.body.stock;
     } else {
-      const seedList = await request('GET', '/api/erp/products?search=MON', null, bearer(adminToken));
+      const seedList = await request('GET', '/api/erp/products?search=MON', null, bearer());
       const mon = seedList.body.items[0];
-      const stockBefore = await request('GET', `/api/erp/products/${mon.id}`, null, bearer(adminToken));
+      const stockBefore = await request('GET', `/api/erp/products/${mon.id}`, null, bearer());
       const r1 = await request('POST', '/api/erp/orders', {
         customerName: 'Cliente Idem',
         lines: [{ productId: mon.id, qty: 1 }],
@@ -568,11 +613,11 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         lines: [{ productId: mon.id, qty: 1 }],
       }, idemHeaders);
       assert(r2.status === 201 && r2.body.id === idemOrderId, 'reintento con misma Idempotency-Key devuelve el MISMO pedido');
-      const after = await request('GET', `/api/erp/products/${mon.id}`, null, bearer(adminToken));
+      const after = await request('GET', `/api/erp/products/${mon.id}`, null, bearer());
       assert(after.body.stock === stockBeforeIdem - 1, 'stock descontado una sola vez con Idempotency-Key');
       idemOk = true;
       // cancelar el pedido para dejar stock coherente
-      await request('POST', `/api/erp/orders/${idemOrderId}/status`, { status: 'CANCELLED' }, bearer(adminToken));
+      await request('POST', `/api/erp/orders/${idemOrderId}/status`, { status: 'CANCELLED' }, bearer());
     }
     assert(idemOk, 'Idempotency-Key verificado');
 
@@ -583,19 +628,19 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     if (USE_POSTGRES) {
       const { DataSource: DsIdem } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
       const dsIdem = app.get(DsIdem);
-      const seedForConc = await request('GET', '/api/erp/products?search=MON', null, bearer(adminToken));
+      const seedForConc = await request('GET', '/api/erp/products?search=MON', null, bearer());
       const concProduct = seedForConc.body.items[0];
-      const stockConcBefore = (await request('GET', `/api/erp/products/${concProduct.id}`, null, bearer(adminToken))).body.stock;
+      const stockConcBefore = (await request('GET', `/api/erp/products/${concProduct.id}`, null, bearer())).body.stock;
       const ordersBefore = Number((await dsIdem.query('SELECT COUNT(*)::int AS c FROM erp_orders'))[0].c);
       const concurrentKey = `verify-concurrent-${Date.now()}`;
-      const concHeaders = { ...bearer(sellerToken), 'Idempotency-Key': concurrentKey };
+      const concHeaders = { ...bearer(), 'Idempotency-Key': concurrentKey };
       const concBody = { customerName: 'Cliente Concurrente', lines: [{ productId: concProduct.id, qty: 1 }] };
       const responses = await Promise.all(
         Array.from({ length: 6 }, () => request('POST', '/api/erp/orders', concBody, concHeaders)),
       );
       const ids = responses.map((r) => r.body?.id);
       const ordersAfter = Number((await dsIdem.query('SELECT COUNT(*)::int AS c FROM erp_orders'))[0].c);
-      const stockConcAfter = (await request('GET', `/api/erp/products/${concProduct.id}`, null, bearer(adminToken))).body.stock;
+      const stockConcAfter = (await request('GET', `/api/erp/products/${concProduct.id}`, null, bearer())).body.stock;
       assert(
         responses.every((r) => r.status === 201) && ids.every((id) => id === ids[0]),
         'F0-04: 6 POST concurrentes con la misma Idempotency-Key → seis 201 con el mismo id',
@@ -609,7 +654,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         concHeaders,
       );
       assert(mismatch.status === 422, 'F0-04: misma Idempotency-Key con otro cuerpo → 422');
-      await request('POST', `/api/erp/orders/${ids[0]}/status`, { status: 'CANCELLED' }, bearer(adminToken));
+      await request('POST', `/api/erp/orders/${ids[0]}/status`, { status: 'CANCELLED' }, bearer());
     }
 
     // 14) Salud y redundancia: liveness público y reporte admin
@@ -626,12 +671,12 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     assert(meInvalid.status === 401, 'auth/me con token inválido → 401 (auth check del guard)');
     const meNoToken = await request('GET', '/api/erp/auth/me');
     assert(meNoToken.status === 401, 'auth/me sin token → 401');
-    const meValid = await request('GET', '/api/erp/auth/me', null, bearer(adminToken));
+    const meValid = await request('GET', '/api/erp/auth/me', null, bearer());
     assert(
       meValid.status === 200 && meValid.body.email === 'admin@erp.demo' && meValid.body.role === 'admin',
       'auth/me con token válido devuelve el usuario autenticado',
     );
-    const redundancy = await request('GET', '/api/erp/health/redundancy', null, bearer(adminToken));
+    const redundancy = await request('GET', '/api/erp/health/redundancy', null, bearer());
     assert(
       redundancy.status === 200 &&
       typeof redundancy.body.score === 'number' &&
@@ -650,31 +695,31 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         'sin REDIS_URL el reporte marca la cola como no distribuida',
       );
     }
-    const redundancySeller = await request('GET', '/api/erp/health/redundancy', null, bearer(sellerToken));
+    const redundancySeller = await request('GET', '/api/erp/health/redundancy', null, bearer());
     assert(redundancySeller.status === 403, 'health/redundancy restringido a admin → 403');
 
     // 15) Importación masiva de productos (XLSX/CSV): plantilla, validación y job asíncrono
     // Con Redis/BullMQ los jobs se encolan y el worker los procesa en background;
     // se sondea hasta 20 s (antes 2 s, suficiente solo para la cola en memoria).
-    const tpl = await requestRaw('GET', '/api/erp/products/bulk/template', null, bearer(adminToken));
+    const tpl = await requestRaw('GET', '/api/erp/products/bulk/template', null, bearer());
     assert(
       tpl.status === 200 &&
         /spreadsheetml/.test(tpl.headers['content-type'] || '') &&
         tpl.buffer.slice(0, 2).toString('latin1') === 'PK',
       'plantilla XLSX de productos se descarga (ZIP/XLSX válido)',
     );
-    const tplCsv = await requestRaw('GET', '/api/erp/products/bulk/template?format=csv', null, bearer(adminToken));
+    const tplCsv = await requestRaw('GET', '/api/erp/products/bulk/template?format=csv', null, bearer());
     assert(
       tplCsv.status === 200 && /SKU,NAME,DESCRIPTION,PRICE_CENTS,STOCK,MIN_STOCK,PRICE/.test(tplCsv.buffer.toString('utf8')),
       'plantilla CSV alternativa incluye cabeceras esperadas',
     );
 
-    const sellerTemplate = await request('GET', '/api/erp/products/bulk/jobs', null, bearer(sellerToken));
+    const sellerTemplate = await request('GET', '/api/erp/products/bulk/jobs', null, bearer());
     assert(sellerTemplate.status === 200 && Array.isArray(sellerTemplate.body), 'seller puede consultar sus jobs de importación');
 
     const sellerBulk = await request('POST', '/api/erp/products/bulk', {
       rows: [{ sku: 'BULK-S', name: 'No permitido', priceCents: 100, stock: 1 }],
-    }, bearer(sellerToken));
+    }, bearer());
     assert(sellerBulk.status === 403, 'seller no puede importar productos en lote → 403');
 
     const bulkValidate = await request('POST', '/api/erp/products/bulk/validate', {
@@ -683,7 +728,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         { sku: 'BULK-101', name: 'Producto bulk 2', priceCents: 500, stock: 0 },
         { sku: 'BULK-102', priceCents: 700, stock: -2 },
       ],
-    }, bearer(adminToken));
+    }, bearer());
     assert(
       bulkValidate.status === 200 && bulkValidate.body.totalRows === 3 && bulkValidate.body.validCount === 2,
       'bulk/validate detecta errores de formato y no escribe nada',
@@ -700,7 +745,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       'bulk/validate reporta todos los errores de una fila (nombre y stock)',
     );
 
-    const productsAfterValidate = await request('GET', '/api/erp/products?search=BULK-1', null, bearer(adminToken));
+    const productsAfterValidate = await request('GET', '/api/erp/products?search=BULK-1', null, bearer());
     assert(productsAfterValidate.body.total === 0, 'bulk/validate no inserta productos');
 
     const dupFile = await request('POST', '/api/erp/products/bulk/validate', {
@@ -708,7 +753,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         { sku: 'BULK-200', name: 'A', priceCents: 100, stock: 1 },
         { sku: 'BULK-200', name: 'B', priceCents: 100, stock: 1 },
       ],
-    }, bearer(adminToken));
+    }, bearer());
     assert(
       dupFile.body.validCount === 1 && dupFile.body.duplicateCount === 1 && dupFile.body.rows[1].valid === false,
       'bulk/validate marca SKU duplicado dentro del archivo',
@@ -719,7 +764,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         { sku: 'LAP-001', name: 'Ya existe', priceCents: 100, stock: 1 },
         { sku: 'BULK-201', name: 'Nuevo', priceCents: 100, stock: 4 },
       ],
-    }, bearer(adminToken));
+    }, bearer());
     assert(
       existingFile.body.validCount === 1 &&
         existingFile.body.rows[0].valid === false &&
@@ -727,7 +772,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       'bulk/validate detecta SKU ya existente en catálogo',
     );
 
-    const emptyBulk = await request('POST', '/api/erp/products/bulk', { rows: [] }, bearer(adminToken));
+    const emptyBulk = await request('POST', '/api/erp/products/bulk', { rows: [] }, bearer());
     assert(emptyBulk.status === 400, 'POST /bulk con 0 filas → 400');
 
     const bulkImport = await request('POST', '/api/erp/products/bulk', {
@@ -739,7 +784,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         { sku: 'BULK-102', name: 'Producto bulk 3', priceCents: 700 },
         { sku: 'LAP-001', name: 'Ya existe', priceCents: 100, stock: 1 },
       ],
-    }, bearer(adminToken));
+    }, bearer());
     assert(
       bulkImport.status === 202 && typeof bulkImport.body.jobId === 'number',
       'POST /bulk responde 202 con jobId (no bloquea el request)',
@@ -747,7 +792,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
     const jobId = bulkImport.body.jobId;
     let bulkJob = null;
     for (let i = 0; i < 100 && !bulkJob; i++) {
-      const res = await request('GET', `/api/erp/products/bulk/jobs/${jobId}`, null, bearer(adminToken));
+      const res = await request('GET', `/api/erp/products/bulk/jobs/${jobId}`, null, bearer());
       if (res.status === 200 && ['DONE', 'DONE_WITH_ERRORS', 'FAILED'].includes(res.body.status)) bulkJob = res.body;
       else await new Promise((r) => setTimeout(r, 100));
     }
@@ -760,12 +805,12 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       'job reporta progreso completo y errores por fila',
     );
 
-    const bulkProduct = await request('GET', '/api/erp/products?search=BULK-100', null, bearer(adminToken));
+    const bulkProduct = await request('GET', '/api/erp/products?search=BULK-100', null, bearer());
     assert(
       bulkProduct.status === 200 && bulkProduct.body.total === 1 && bulkProduct.body.items[0].stock === 3,
       'producto importado existe con stock inicial correcto',
     );
-    const bulkMoves = await request('GET', `/api/erp/products/${bulkProduct.body.items[0].id}/moves`, null, bearer(adminToken));
+    const bulkMoves = await request('GET', `/api/erp/products/${bulkProduct.body.items[0].id}/moves`, null, bearer());
     assert(
       bulkMoves.body.length === 1 &&
         bulkMoves.body[0].type === 'IN' &&
@@ -774,7 +819,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         /Importación masiva/.test(bulkMoves.body[0].reason),
       'stock inicial de producto importado se registra como movimiento IN con el usuario autenticado',
     );
-    const bulkZero = await request('GET', '/api/erp/products?search=BULK-101', null, bearer(adminToken));
+    const bulkZero = await request('GET', '/api/erp/products?search=BULK-101', null, bearer());
     assert(
       bulkZero.body.total === 1 && bulkZero.body.items[0].stock === 0,
       'producto importado con stock 0 se crea sin movimiento IN',
@@ -787,10 +832,10 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
         { sku: 'BULK-300', name: 'Valido', priceCents: 100, stock: 1 },
         { sku: 'BULK-301', name: '', priceCents: 100, stock: 1 },
       ],
-    }, bearer(adminToken));
+    }, bearer());
     let badJob = null;
     for (let i = 0; i < 100 && !badJob; i++) {
-      const res = await request('GET', `/api/erp/products/bulk/jobs/${allOrNothing.body.jobId}`, null, bearer(adminToken));
+      const res = await request('GET', `/api/erp/products/bulk/jobs/${allOrNothing.body.jobId}`, null, bearer());
       if (res.status === 200 && ['DONE', 'DONE_WITH_ERRORS', 'FAILED'].includes(res.body.status)) badJob = res.body;
       else await new Promise((r) => setTimeout(r, 100));
     }
@@ -798,10 +843,10 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
       !!badJob && badJob.status === 'FAILED' && badJob.insertedRows === 0,
       'modo all-or-nothing: si una fila es inválida no se importa nada',
     );
-    const bulk300 = await request('GET', '/api/erp/products?search=BULK-300', null, bearer(adminToken));
+    const bulk300 = await request('GET', '/api/erp/products?search=BULK-300', null, bearer());
     assert(bulk300.body.total === 0, 'all-or-nothing no insertó la fila válida del lote fallido');
 
-    const jobs = await request('GET', '/api/erp/products/bulk/jobs', null, bearer(adminToken));
+    const jobs = await request('GET', '/api/erp/products/bulk/jobs', null, bearer());
     assert(jobs.status === 200 && jobs.body.length >= 2 && jobs.body.some((j) => j.id === jobId), 'historial de jobs de importación disponible');
 
     // 15b) F0-05 (H6): all_or_nothing atómico + reintento que termina DONE.
@@ -831,7 +876,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
           { sku: 'BULK-FAIL-2', name: 'Fila 2', priceCents: 100, stock: 1 },
           { sku: 'BULK-FAIL-3', name: 'Fila 3', priceCents: 100, stock: 1 },
         ],
-      }, bearer(adminToken));
+      }, bearer());
       // El job pasa RUNNING → PENDING (reintento con backoff 2s+4s) → FAILED en
       // el último intento; se sondea la BD (no la API, para no consumir el rate
       // limit) hasta 40 s hasta alcanzar un estado terminal.
@@ -867,7 +912,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
           { sku: 'BULK-FAIL-2', name: 'Fila 2', priceCents: 100, stock: 1 },
           { sku: 'BULK-FAIL-3', name: 'Fila 3', priceCents: 100, stock: 1 },
         ],
-      }, bearer(adminToken));
+      }, bearer());
       const retryJob = await waitJob(retry.body.jobId);
       assert(
         !!retryJob && retryJob.status === 'DONE' && Number(retryJob.insertedRows) === 3,
@@ -885,7 +930,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
           { sku: 'BULK-CONC-1', name: 'Concurrente 1', priceCents: 100, stock: 2 },
           { sku: 'BULK-CONC-2', name: 'Concurrente 2', priceCents: 100, stock: 2 },
         ],
-      }, bearer(adminToken));
+      }, bearer());
       const concJob = await waitJob(concBulk.body.jobId);
       assert(
         !!concJob && Number(concJob.insertedRows) === 2 && Number(concJob.skippedRows) === 0,
@@ -900,7 +945,7 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
           { sku: 'BULK-CONC-2', name: 'Concurrente 2', priceCents: 100, stock: 2 },
           { sku: 'BULK-CONC-3', name: 'Concurrente 3', priceCents: 100, stock: 2 },
         ],
-      }, bearer(adminToken));
+      }, bearer());
       const concJob2 = await waitJob(concBulk2.body.jobId);
       assert(
         !!concJob2 && Number(concJob2.insertedRows) === 1 && Number(concJob2.skippedRows) === 2 && Number(concJob2.invalidRows) === 0,
@@ -912,10 +957,10 @@ const bearer = (token) => ({ Authorization: `Bearer ${token}` });
 
     // Con Redis/BullMQ la auditoría de la importación puede llegar de forma
     // asíncrona (worker); se espera hasta 3 s antes de comprobarla.
-    let auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+    let auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer());
     for (let i = 0; i < 30 && !auditAfterBulk.body.some((a) => a.action === 'PRODUCT_BULK_IMPORT'); i++) {
       await new Promise((r) => setTimeout(r, 100));
-      auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer(adminToken));
+      auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer());
     }
     assert(
       auditAfterBulk.body.some((a) => a.action === 'PRODUCT_BULK_IMPORT'),

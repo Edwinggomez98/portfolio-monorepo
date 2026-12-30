@@ -130,6 +130,7 @@ export class ErpResetService implements OnApplicationBootstrap {
           'erp_import_job_rows',
           'erp_import_jobs',
           'erp_idempotency_keys',
+          'erp_sessions',
           'erp_audit_outbox',
           'erp_invoices',
           'erp_order_items',

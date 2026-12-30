@@ -22,6 +22,24 @@ export function configureApp(app: NestExpressApplication): void {
 
   app.setGlobalPrefix('api');
 
+  // F1-06: trust proxy por número de saltos (nunca true). Se respeta
+  // TRUST_PROXY_HOPS para saber cuántos proxies hay delante (Vercel, Render).
+  const trustProxyHops = process.env.TRUST_PROXY_HOPS;
+  if (trustProxyHops) {
+    const hops = Number.parseInt(trustProxyHops, 10);
+    if (Number.isFinite(hops) && hops > 0) {
+      app.set('trust proxy', hops);
+    }
+  }
+
+  // F1-03: las respuestas del ERP no se cachean (sesión segura con cookies).
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/erp/')) {
+      res.setHeader('Cache-Control', 'no-store');
+    }
+    next();
+  });
+
   app.use(helmet());
 
   app.useGlobalPipes(
