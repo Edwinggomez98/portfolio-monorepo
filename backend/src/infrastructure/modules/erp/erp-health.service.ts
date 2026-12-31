@@ -14,6 +14,12 @@ export interface RedundancyCheck {
   weight: number;
 }
 
+export interface ReadyReport {
+  ok: boolean;
+  db: boolean;
+  queue: { mode: string; connected: boolean };
+}
+
 export interface RedundancyReport {
   generatedAt: string;
   /** Puntuación 0-100 de redundancia real según la configuración en ejecución. */
@@ -141,6 +147,32 @@ export class ErpHealthService {
         rateLimitMax,
         hasRedis,
         hasBackup,
+      },
+    };
+  }
+
+  /**
+   * F2-04: readiness según PLAN_REFORMA_ERP §5.4.
+   * - BD obligatoria: si no responde → 503.
+   * - Redis informativo: `queue.connected=false` no tumba el 200 (sin Redis se
+   *   sigue vendiendo; la auditoría espera en el outbox).
+   * No lo llama el monitor externo (despertaría Neon, §8): lo usan
+   * despliegues y runbooks.
+   */
+  async ready(): Promise<ReadyReport> {
+    const dbOk = await this.pingDatabase();
+    let queue: Awaited<ReturnType<JobQueue['health']>>;
+    try {
+      queue = await this.queue.health();
+    } catch {
+      queue = { mode: 'in-memory', connected: false, waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0 };
+    }
+    return {
+      ok: dbOk,
+      db: dbOk,
+      queue: {
+        mode: queue.mode,
+        connected: queue.connected,
       },
     };
   }

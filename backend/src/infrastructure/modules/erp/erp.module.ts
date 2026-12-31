@@ -103,6 +103,17 @@ const ENTITIES = [
     ErpAuditQueueService,
     ErpHealthService,
     ErpResetService,
+    // F2-04: tras el commit de pedidos, avisar al relay (kick) sin acoplar el
+    // repositorio al servicio de cola. Se engancha al instanciar el grafo.
+    {
+      provide: 'ERP_ORDER_AUDIT_KICK',
+      inject: [ORDER_REPOSITORY, ErpAuditQueueService],
+      useFactory: (repo: unknown, audit: ErpAuditQueueService) => {
+        const target = repo as { auditKick?: () => void };
+        target.auditKick = () => audit.kick();
+        return true;
+      },
+    },
   ],
   exports: [
     USER_REPOSITORY,

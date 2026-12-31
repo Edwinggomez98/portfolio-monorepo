@@ -179,7 +179,7 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
   - **Descripción:** guard para `POST/PATCH/PUT/DELETE` de `/api/erp`: `Origin` exacto en `CORS_ORIGIN` (sin el comodín de Vercel) y cabecera `X-CSRF-Token` según §5.2. Login solo comprueba `Origin`. Las peticiones Bearer quedan exentas.
   - **Aceptación:** sin token, con token de otra sesión o con origen ajeno → 403; `GET` no cambia; la API pública no se ve afectada.
   - **Prompt:** «Crea ErpCsrfGuard con HMAC ligado a sid y comparación timing-safe. Cubre los 5 casos de aceptación. No lo registres para devices ni saved-quotes.»
-- [ ] **F1-03 · Mismo origen** `[REVISIÓN HUMANA]` — S · Riesgo medio · Dep: F1-01 · _código hecho (rewrite, proxy, erpApiUrl, no-store); pendiente: sustituir `<RENDER_URL>` en frontend/vercel.json (persona)_
+- [ ] **F1-03 · Mismo origen** `[REVISIÓN HUMANA]` — S · Riesgo medio · Dep: F1-01 · _código hecho; URL de Render puesta en vercel.json (67b17a2); pendiente: validar que Set-Cookie llega al dominio de Vercel (persona)_
   - **Descripción:** en `frontend/vercel.json`, rewrite `/api/erp/:path*` **antes** del comodín SPA. Dev: `proxy.conf.json` hacia `localhost:3000`. Añadir `erpApiUrl: '/api'` en `set-env.js`; `apiUrl` no cambia. El backend responde `Cache-Control: no-store` en `/api/erp`. La persona aporta la URL de Render.
   - **Aceptación:** `Set-Cookie` llega al dominio de Vercel; la landing sigue llamando a `apiUrl`; una importación de 12 MB funciona a través del rewrite. Si no, dividir la subida en lotes.
   - **Prompt:** «Configura el proxy same-origin solo para /api/erp en Vercel y ng serve, y añade erpApiUrl. No cambies las llamadas de landing ni cotizador.»
@@ -204,19 +204,19 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
 
 **Objetivo:** detectar un fallo y recuperarse siguiendo un procedimiento. **DoD:** una restauración probada, alertas activas y cobertura ≥ 80 % en `domain` y `application`.
 
-- [ ] **F2-01 · Tests unitarios backend** — M · Riesgo bajo · Dep: F1-07
+- [x] **F2-01 · Tests unitarios backend** — M · Riesgo bajo · Dep: F1-07
   - **Descripción:** specs de máquina de estados, `product-bulk.validator`, casos de uso con puertos falsos, guards de auth/CSRF y rotación.
   - **Aceptación:** `npm test` pasa sin BD; umbral del 80 % solo para `domain` y `application`.
   - **Prompt:** «Escribe specs Jest de comportamiento con fakes de los puertos. No testees getters ni mocks. Configura coverageThreshold por carpeta.»
-- [ ] **F2-02 · Tests unitarios frontend** — M · Riesgo bajo · Dep: F1-07
+- [x] **F2-02 · Tests unitarios frontend** — M · Riesgo bajo · Dep: F1-07
   - **Descripción:** crear `tsconfig.spec.json` si falta; cubrir `ErpAuthService`, guard, interceptor, `CentsPipe` y `bulk-import.validation.ts`.
   - **Aceptación:** `ng test --watch=false --browsers=ChromeHeadless` pasa en CI.
   - **Prompt:** «Activa Karma en CI y cubre sesión, refresh único, error de red y validación de importación con HttpTestingController.»
-- [ ] **F2-03 · Logs estructurados** — M · Riesgo bajo · Dep: F0-08
+- [x] **F2-03 · Logs estructurados** — M · Riesgo bajo · Dep: F0-08
   - **Descripción:** `nestjs-pino`; `requestId` aceptado solo si es UUID y devuelto en `X-Request-Id`; añadirlo a errores y jobs. Ocultar cookies, `authorization`, `x-api-key` y contraseñas.
   - **Aceptación:** una petición se sigue por `requestId`; un test confirma que no aparecen secretos.
   - **Prompt:** «Integra nestjs-pino con requestId y redacción. Sustituye console.log en main.ts. Nunca registres cuerpos de petición.»
-- [ ] **F2-04 · Colas resilientes y baratas (H10, H11, H15)** — L · Riesgo alto · Dep: F0-02, F0-05
+- [x] **F2-04 · Colas resilientes y baratas (H10, H11, H15)** — L · Riesgo alto · Dep: F0-02, F0-05
   - **Descripción:** relay disparado tras el commit y barrido cada 10 min; `drainDelay` de 60 s y `stalledInterval` de 300 s por env; timeout de 3 s al encolar. El barrido reencola importaciones `PENDING` de más de 2 min. Añadir `enableShutdownHooks()` y `GET /health/ready` (BD obligatoria, Redis informativo).
   - **Aceptación:** con Redis parado, vender da 201 e importar da 202 en menos de 5 s; al volver Redis, ambos se completan; en reposo no hay consultas SQL durante 9 min.
   - **Prompt:** «Cambia el sondeo de 2 s por kick() tras commit más barrido lento. Añade recuperación de importaciones, timeout de encolado, readiness y cierre ordenado. Mantén handlers idempotentes.»

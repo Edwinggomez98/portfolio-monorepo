@@ -53,9 +53,14 @@ Formato típico de error de dominio:
   "statusCode": 409,
   "error": "InsufficientStock",
   "message": "Stock insuficiente para producto 1: solicitado 99, disponible 7",
-  "details": { "productId": 1, "requested": 99, "available": 7 }
+  "details": { "productId": 1, "requested": 99, "available": 7 },
+  "requestId": "123e4567-e89b-42d3-a456-426614174000"
 }
 ```
+
+Todas las respuestas llevan `X-Request-Id` (UUID). Si el cliente envía un `X-Request-Id`
+que es UUID se respeta; si no, se genera uno nuevo. Los cuerpos de error incluyen el mismo
+`requestId` para correlacionarlos con los logs estructurados (pino).
 
 ---
 

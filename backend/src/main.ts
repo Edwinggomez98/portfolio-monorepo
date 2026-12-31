@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { Logger } from 'nestjs-pino';
 import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
 
@@ -15,6 +16,12 @@ async function bootstrap() {
   });
   const isProd = process.env.NODE_ENV === 'production';
   configureApp(app);
+  // F2-04 (H15): sin esto un SIGTERM no ejecuta onModuleDestroy y el worker
+  // de BullMQ y su cola quedan abiertos hasta que el proceso muere. Con el
+  // hook, Render/Vercel/CI reciben un apagado limpio; los jobs en vuelo
+  // terminan o quedan para el siguiente arranque.
+  app.enableShutdownHooks();
+  const logger = app.get(Logger);
 
   if (!isProd) {
     const config = new DocumentBuilder()
@@ -31,11 +38,15 @@ async function bootstrap() {
 
   const port = process.env.PORT ?? 3000;
   await app.listen(port, '0.0.0.0');
-  console.log(`Application running on: http://localhost:${port}/api`);
-  console.log(`Body limit: ${bodyLimit}`);
+  logger.log(`Application running on: http://localhost:${port}/api`);
+  logger.log(`Body limit: ${bodyLimit}`);
   if (!isProd) {
-    console.log(`Swagger docs: http://localhost:${port}/api/docs`);
+    logger.log(`Swagger docs: http://localhost:${port}/api/docs`);
   }
 }
 
-bootstrap();
+bootstrap().catch((err) => {
+  // F2-03: sin app no hay logger pino todavía; error de arranque por stderr.
+  console.error(err);
+  process.exit(1);
+});

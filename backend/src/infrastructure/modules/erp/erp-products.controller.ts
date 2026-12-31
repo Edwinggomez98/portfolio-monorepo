@@ -222,6 +222,7 @@ export class ErpProductsController {
       entityId: created.id,
       payload: { sku: created.sku, priceCents: created.priceCents, stock: created.stock },
     });
+    this.audit.kick();
     return created;
   }
 
@@ -241,6 +242,7 @@ export class ErpProductsController {
       entityId: id,
       payload: { ...dto },
     });
+    this.audit.kick();
     return updated;
   }
 
@@ -266,6 +268,7 @@ export class ErpProductsController {
       entityId: id,
       payload: { type: dto.type, qty: dto.qty, reason: dto.reason, stock: updated.stock },
     });
+    this.audit.kick();
     return updated;
   }
 
@@ -281,5 +284,6 @@ export class ErpProductsController {
       entity: 'product',
       entityId: id,
     });
+    this.audit.kick();
   }
 }

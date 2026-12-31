@@ -1,5 +1,6 @@
-import { Controller, Get, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpStatus, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { Public } from '../../guards/public.decorator';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { Roles } from '../../guards/roles.decorator';
@@ -23,6 +24,20 @@ export class ErpHealthController {
   @ApiOperation({ summary: 'Liveness sin dependencias (público)' })
   live() {
     return { ok: true, instanceId: this.health.instanceId };
+  }
+
+  /**
+   * F2-04: readiness (PLAN_REFORMA_ERP §5.4). Público como `live`, pero NO lo
+   * llama el monitor externo para no despertar Neon (§8). BD obligatoria →
+   * 503 si falla; Redis informativo.
+   */
+  @Get('ready')
+  @Public()
+  @ApiOperation({ summary: 'Readiness: BD obligatoria, Redis informativo (público)' })
+  async ready(@Res({ passthrough: true }) res: Response) {
+    const report = await this.health.ready();
+    res.status(report.ok ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE);
+    return report;
   }
 
   @Get('redundancy')

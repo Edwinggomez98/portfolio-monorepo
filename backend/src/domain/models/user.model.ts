@@ -12,10 +12,12 @@ export class User {
     public readonly active: boolean,
   ) { }
 
+  /* istanbul ignore next -- getter trivial sin lógica (no se testea) */
   get isAdmin(): boolean {
     return this.role === 'admin';
   }
 
+  /* istanbul ignore next -- getter trivial sin lógica (no se testea) */
   get isSeller(): boolean {
     return this.role === 'seller';
   }

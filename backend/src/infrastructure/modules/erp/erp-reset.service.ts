@@ -1,6 +1,7 @@
 import {
   ConflictException,
   ForbiddenException,
+  Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
@@ -16,6 +17,7 @@ import { ErpOrderEntity } from '../../adapters/output/persistence/entities/erp-o
 import { ErpOrderItemEntity } from '../../adapters/output/persistence/entities/erp-order-item.entity';
 import { ErpJobRunEntity } from '../../adapters/output/persistence/entities/erp-job-run.entity';
 import { buildErpConfig, ErpConfig } from '../../config/erp.config';
+import { JOB_QUEUE, JobQueue } from '../../../application/ports/output/job-queue.port';
 
 export interface SeedSummary {
   users: number;
@@ -52,6 +54,7 @@ export class ErpResetService implements OnApplicationBootstrap {
     private readonly config: ConfigService,
     @InjectRepository(ErpJobRunEntity)
     private readonly jobRunsRepo: Repository<ErpJobRunEntity>,
+    @Inject(JOB_QUEUE) private readonly queue: JobQueue,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
@@ -154,6 +157,14 @@ export class ErpResetService implements OnApplicationBootstrap {
       jobRun.finishedAt = new Date();
       jobRun.status = 'SUCCESS';
       await this.jobRunsRepo.save(jobRun);
+      // F2-04: el TRUNCATE reinicia los ids (import_jobs, audit outbox...). Si
+      // Redis conserva jobs completados con el mismo `jobId` (import-1), el
+      // siguiente import no se ejecutaría. Se limpia la cola tras el commit.
+      try {
+        await this.queue.clear?.();
+      } catch (err) {
+        this.logger.warn(`Reset: no se pudo limpiar la cola: ${(err as Error).message}`);
+      }
       this.logger.log(`Reset de demo completado: ${JSON.stringify(summary)}`);
       return { ok: true, summary };
     } catch (err) {

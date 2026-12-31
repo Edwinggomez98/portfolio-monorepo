@@ -23,4 +23,6 @@ export interface OutboxRow {
   entity: string;
   entityId: number | null;
   payloadJson: Record<string, unknown>;
+  /** F2-04: cuándo se creó la fila (para el barrido de huérfanos). */
+  createdAt?: Date | null;
 }

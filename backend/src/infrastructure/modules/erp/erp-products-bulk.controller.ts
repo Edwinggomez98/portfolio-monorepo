@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
@@ -29,11 +30,12 @@ import {
   ValidateNested,
 } from 'class-validator';
 
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
+import { getRequestId } from '../../../logging';
 import { ErpProductsBulkService } from './erp-products.bulk.service';
 import { buildProductsTemplateCsv, buildProductsTemplateXlsx } from './erp-products-bulk.utils';
 import { RowIssueLink } from '../../../application/use-cases/catalog/product-bulk.validator';
@@ -183,7 +185,7 @@ export class ErpProductsBulkController {
     summary:
       'Subir lote de productos (202 Accepted): persiste el job, lo encola y el worker importa en chunks. Solo admin',
   })
-  async import(@Body() dto: BulkImportDto, @CurrentUser() user: ErpUserContext) {
+  async import(@Body() dto: BulkImportDto, @CurrentUser() user: ErpUserContext, @Req() req: Request) {
     return this.bulk.enqueueImport({
       rows: dto.rows as Record<string, unknown>[],
       links: dto.links,
@@ -191,6 +193,7 @@ export class ErpProductsBulkController {
       fileName: dto.fileName,
       mode: dto.mode,
       userId: user.id,
+      requestId: getRequestId(req),
     });
   }
 

@@ -27,7 +27,7 @@ export class InMemoryQueueAdapter implements JobQueue {
     this.handlers.set(name, handler);
   }
 
-  async enqueue(name: string, payload: Record<string, unknown>, jobId?: string): Promise<void> {
+  async enqueue(name: string, payload: Record<string, unknown>, jobId?: string, _opts?: { timeoutMs?: number }): Promise<void> {
     // Idempotencia básica: un jobId repetido no se encola dos veces.
     if (jobId) {
       if (this.seenJobIds.has(jobId)) return;
@@ -38,6 +38,11 @@ export class InMemoryQueueAdapter implements JobQueue {
     // En modo memoria procesamos de forma determinista antes de resolver para
     // que dev/test no dependan de timers (en Redis real es asíncrono).
     await this.drain();
+  }
+
+  /** F2-04: en memoria no hay `drainDelay` que interrumpir. */
+  async kick(): Promise<void> {
+    // No-op intencionado.
   }
 
   private async drain(): Promise<void> {
@@ -79,5 +84,13 @@ export class InMemoryQueueAdapter implements JobQueue {
 
   async close(): Promise<void> {
     this.queue.length = 0;
+  }
+
+  /** F2-04: vacía cola e historial de jobIds (el reset de la demo lo usa). */
+  async clear(): Promise<void> {
+    this.queue.length = 0;
+    this.seenJobIds.clear();
+    this.attempts.clear();
+    this.stats = { waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0 };
   }
 }

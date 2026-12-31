@@ -109,3 +109,10 @@ jobs:
           API_URL: http://localhost:3000/api
           API_KEY: ci-fake-api-key
           NG_CLI_ANALYTICS: false
+      - name: Unit tests (Karma + ChromeHeadless)
+        run: npm test -- --watch=false --browsers=ChromeHeadless
+        env:
+          API_URL: http://localhost:3000/api
+          API_KEY: ci-fake-api-key
+          NG_CLI_ANALYTICS: false
+          CHROME_BIN: /usr/bin/google-chrome

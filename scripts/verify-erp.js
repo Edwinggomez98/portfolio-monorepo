@@ -62,6 +62,9 @@ function as(role) {
 }
 
 function setupEnv() {
+  // F2-03: los logs pino se silencian durante la verificación (la redacción y el
+  // requestId se prueban en backend/src/logging.spec.ts y aquí por HTTP).
+  process.env.LOG_LEVEL = process.env.LOG_LEVEL || 'silent';
   if (USE_POSTGRES) {
     process.env.NODE_ENV = process.env.NODE_ENV || 'development';
     process.env.PORT = String(PORT);
@@ -680,6 +683,65 @@ const bearer = () => ({});
     const live = await request('GET', '/api/erp/health/live');
     assert(live.status === 200 && live.body.ok === true, 'health/live responde sin token (liveness público)');
 
+    // 14z) F2-04: readiness público sin token; BD obligatoria (ok=true en pgmem),
+    //      forma { ok, db, queue }. Redis es informativo.
+    const ready = await request('GET', '/api/erp/health/ready');
+    assert(
+      ready.status === 200 && ready.body.ok === true && ready.body.db === true,
+      'F2-04: health/ready responde 200 con BD ok (público, sin token)',
+    );
+    assert(
+      ready.body.queue && typeof ready.body.queue.connected === 'boolean',
+      'F2-04: health/ready informa del estado de la cola (Redis informativo)',
+    );
+
+    // 14a) F2-03: requestId en cada petición (X-Request-Id UUID) y en los errores.
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const liveNoId = await request('GET', '/api/erp/health/live');
+    const generatedId = liveNoId.headers['x-request-id'];
+    assert(
+      typeof generatedId === 'string' && uuidRe.test(generatedId),
+      'F2-03: la respuesta lleva X-Request-Id con un UUID generado',
+    );
+    const incomingId = '123e4567-e89b-42d3-a456-426614174000';
+    const liveWithId = await request('GET', '/api/erp/health/live', null, { 'X-Request-Id': incomingId });
+    assert(
+      liveWithId.headers['x-request-id'] === incomingId,
+      'F2-03: X-Request-Id UUID entrante se respeta tal cual',
+    );
+    const liveBadId = await request('GET', '/api/erp/health/live', null, { 'X-Request-Id': 'no-es-uuid' });
+    assert(
+      uuidRe.test(liveBadId.headers['x-request-id']) && liveBadId.headers['x-request-id'] !== 'no-es-uuid',
+      'F2-03: X-Request-Id no UUID se sustituye por uno generado',
+    );
+    const errWithId = await request('GET', '/api/erp/products/99999', null, {
+      ...bearer(),
+      'X-Request-Id': incomingId,
+    });
+    assert(
+      errWithId.status === 404 &&
+        errWithId.body.requestId === incomingId &&
+        errWithId.body.requestId === errWithId.headers['x-request-id'],
+      'F2-03: el error 404 incluye requestId y coincide con X-Request-Id',
+    );
+    const validationErr = await request(
+      'POST',
+      '/api/erp/products',
+      { sku: 'X', name: 'X', priceCents: 'no-numero', stock: 1 },
+      bearer(),
+    );
+    assert(
+      validationErr.status === 400 &&
+        uuidRe.test(String(validationErr.body.requestId)) &&
+        validationErr.body.requestId === validationErr.headers['x-request-id'],
+      'F2-03: el 400 de validación incluye requestId',
+    );
+    const anonErr = await request('GET', '/api/erp/auth/me', null, as('anon'), jars.anon);
+    assert(
+      anonErr.status === 401 && anonErr.body.requestId === anonErr.headers['x-request-id'],
+      'F2-03: el 401 incluye requestId',
+    );
+
     // 14b) Auth check y wake: token inválido → 401 en /me; wake expone instanceId
     const wake = await request('GET', '/api/erp/auth/wake');
     assert(
@@ -1108,6 +1170,27 @@ const bearer = () => ({});
     assert(refreshAfterLogout.status === 401, 'F1-01: tras logout el refresh token queda revocado (401)');
     const meAfterLogout = await request('GET', '/api/erp/auth/me', null, as('anon'), jars.anon);
     assert(meAfterLogout.status === 401, 'F1-01: sin cookies tras logout /me → 401');
+
+    // 20) F2-04 (H10) — opt-in: en reposo NO hay consultas SQL. Con
+    //     VERIFY_IDLE_MS=540000 (9 min) se instrumenta DataSource.query tras
+    //     la última petición y se exige 0 queries durante la ventana.
+    const idleMs = Number(process.env.VERIFY_IDLE_MS ?? 0);
+    if (idleMs > 0) {
+      const { DataSource: DsIdle } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const dsIdle = app.get(DsIdle);
+      const originalQuery = dsIdle.query.bind(dsIdle);
+      let idleQueries = 0;
+      dsIdle.query = ((...args) => {
+        idleQueries += 1;
+        return originalQuery(...args);
+      });
+      await new Promise((r) => setTimeout(r, idleMs));
+      dsIdle.query = originalQuery;
+      assert(
+        idleQueries === 0,
+        `F2-04: en reposo no hay consultas SQL durante ${Math.round(idleMs / 1000)} s (vistas=${idleQueries})`,
+      );
+    }
 
     console.log(`\n✅ Verificación ERP completa: ${passed} checks pasaron.`);
   } finally {

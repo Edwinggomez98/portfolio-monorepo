@@ -1,7 +1,9 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import helmet from 'helmet';
+import { Logger } from 'nestjs-pino';
 import { buildCorsOptions } from './cors.config';
+import { requestIdMiddleware } from './logging';
 import { ErpDomainErrorFilter } from './infrastructure/modules/erp/erp-error.filter';
 
 /**
@@ -16,6 +18,10 @@ import { ErpDomainErrorFilter } from './infrastructure/modules/erp/erp-error.fil
  * end-to-end: no alterar comportamiento HTTP sin actualizar ambos.
  */
 export function configureApp(app: NestExpressApplication): void {
+  // F2-03: logs estructurados (pino) y requestId UUID en cada petición.
+  app.useLogger(app.get(Logger));
+  app.use(requestIdMiddleware);
+
   const bodyLimit = process.env.BODY_LIMIT || '40mb';
   app.useBodyParser('json', { limit: bodyLimit });
   app.useBodyParser('urlencoded', { limit: bodyLimit, extended: true });

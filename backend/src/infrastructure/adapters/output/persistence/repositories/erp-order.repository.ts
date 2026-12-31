@@ -43,6 +43,13 @@ export class TypeOrmOrderRepository implements OrderRepository {
     @Inject(AUDIT_OUTBOX) private readonly auditOutbox: AuditOutbox,
   ) {}
 
+  /**
+   * F2-04: aviso al relay de auditoría tras el commit. El módulo ERP lo
+   * engancha en el arranque sin que este repositorio dependa del servicio de
+   * cola (mantiene el puerto hexagonal).
+   */
+  auditKick?: () => void;
+
   async findAll(): Promise<Order[]> {
     const rows = await this.ordersRepo.find({
       order: { createdAt: 'DESC' },
@@ -142,9 +149,13 @@ export class TypeOrmOrderRepository implements OrderRepository {
     // y leemos el pedido ganador FUERA de ella (en una transacción abortada
     // PostgreSQL rechaza cualquier consulta posterior).
     try {
-      return await this.dataSource.transaction((manager) =>
+      const created = await this.dataSource.transaction((manager) =>
         this.createInTransaction(manager, input, lines),
       );
+      // F2-04: aviso al relay tras el commit (no dentro de la petición: el
+      // 201 no espera a Redis; si está caído el evento queda en el outbox).
+      this.auditKick?.();
+      return created;
     } catch (err) {
       if (input.idempotency && (err as { code?: string }).code === '23505') {
         return this.resolveIdempotentReplay(input.idempotency);
@@ -387,6 +398,8 @@ export class TypeOrmOrderRepository implements OrderRepository {
       }
       await this.auditOutbox.enqueue(auditEntries, { manager });
     });
+    // F2-04: aviso al relay tras el commit (fuera de la transacción).
+    this.auditKick?.();
 
     // Devolver el pedido completo (con sus líneas), igual que GET /orders/:id.
     const full = await this.findById(orderId);

@@ -151,7 +151,7 @@ Nunca hagas `DELETE` físico de un producto con ventas asociadas. Usa soft delet
 | Datos de otros usuarios | Aunque sea demo, filtra por `user_id`/`tenant` si aplica. |
 | DROP DATABASE accidental | El cronjob nunca hace `DROP`. Ver §8. |
 | Secretos en el repo | `.gitignore` para `.env`. Revisa antes de cada push. |
-| Logs con datos sensibles | No loguees contraseñas, tokens ni PII completa. |
+| Logs con datos sensibles | Implementado (F2-03): pino con `requestId` (`X-Request-Id`, solo UUID) y allowlist de cabeceras; nunca se registran cookies, `authorization`, `x-api-key` ni cuerpos de petición; redacción de contraseñas y tokens. |
 
 ### Middleware mínimo obligatorio
 
@@ -314,6 +314,40 @@ Un README de portafolio bien hecho vale más que 500 líneas de código extra.
 - [x] El script de reset se niega a correr en producción (servicio y job compilado verificados).
 - [x] Backup lógico configurado (`pg_dump --format=custom` antes del reset con `ERP_BACKUP_ENABLED=true` en el cron; si falla, el reset se aborta).
 
+### Colas, outbox y readiness (F2-04)
+
+- **Outbox sin sondeo agresivo:** el relay de auditoría ya no consulta cada 2 s. El
+  camino normal es `kick()` tras el commit (productos, pedidos vía outbox en
+  transacción, login, refresh, importación) y un barrido lento cada
+  `ERP_OUTBOX_SWEEP_MS` (default 10 min). `flush()` sigue disponible para verify.
+- **BullMQ barato en reposo:** `drainDelay` 60 s y `stalledInterval` 300 s
+  (`ERP_QUEUE_DRAIN_DELAY_MS`, `ERP_QUEUE_STALLED_INTERVAL_MS`). `kick()` escribe
+  el marker oficial del worker para despertarlo tras un commit sin esperar a la
+  ventana larga; sin tráfico no hay kicks.
+- **Fallos de Redis:** `queue.add` tiene timeout de 3 s (`ERP_QUEUE_ENQUEUE_TIMEOUT_MS`).
+  Si Redis está caído, `POST /orders` responde 201 y `POST /products/bulk` 202 con
+  el job en `PENDING`; una fila pudo quedar sin `sent_at` en el outbox. Al volver
+  Redis, `onOnline` re-enchufa el `flush()` y el barrido de importaciones;
+  además el barrido re-encola `PENDING` de más de `ERP_IMPORT_STALE_PENDING_MS`
+  (2 min) con `started_at IS NULL` (idempotente por `jobId = import-<id>`).
+- **Readiness:** `GET /api/erp/health/ready` (público) devuelve
+  `{ ok, db, queue }`; **BD obligatoria**: si falla la BD → `503`. Redis es
+  informativo (`queue.connected: false` no tumba el 200). El monitor externo
+  sigue llamando a `live`, nunca a `ready`, para no despertar Neon.
+- **Cierre ordenado (H15):** `app.enableShutdownHooks()` en `main.ts`; un SIGTERM
+  ejecuta `onModuleDestroy` (cierre de worker y cola con timeout de 5 s) sin
+  dejar sockets colgados si Redis está caído.
+- **En reposo no hay consultas SQL:** los timers de barrido llama solo cada 10
+  min y una sola query; `verify` tiene un check opt-in
+  (`VERIFY_IDLE_MS=540000`) que instrumenta `DataSource.query` y exige 0
+  consultas durante la ventana.
+- **Reset y cola (coherencia ids):** el `TRUNCATE` del reset reinicia los ids de
+  `erp_import_jobs`. Como el `jobId` es `import-<id>`, si Redis conserva jobs
+  completados con el mismo id, BullMQ devuelve el job existente y no ejecuta el
+  nuevo. El reset llama a `queue.clear()` (`obliterate` en BullMQ, reseteo en
+  memoria) tras el commit; si Redis está caído, el fallo se registra y el
+  barrido recoge la importación pendiente.
+
 ### Documentación
 
 - [ ] README con demo, GIF, stack, arquitectura y decisiones. — README actualizado con demo/stack/arquitectura/decisiones/limitaciones; falta GIF/video y URL de demo en vivo (requieren grabación y despliegue público).
@@ -448,6 +482,16 @@ servidor, subida sin bloquear el request y procesamiento por lotes en la cola.
 - **Cola**: BullMQ si `REDIS_URL`; si no (dev/tests) la cola en memoria procesa
   síncronamente y el job queda `DONE` antes de responder `202`; el frontend
   hace polling igual.
+- **F2-04 (H10/H11): colas resilientes y baratas** — el encolado tiene timeout
+  de 3 s (`ERP_QUEUE_ENQUEUE_TIMEOUT_MS`): si Redis no responde, el `POST`
+  responde `202` igual y el job queda `PENDING`. Un barrido lento
+  (`ERP_IMPORT_SWEEP_MS`, default 10 min) reencola las importaciones `PENDING`
+  de más de 2 min (`ERP_IMPORT_STALE_PENDING_MS`) y, al reconectar con Redis
+  (`onOnline`), retoma las pendientes sin esperar al barrido. El worker espera
+  en bloqueo largo (`drainDelay` 60 s) y solo se despierta con `kick()` tras el
+  commit; `stalledInterval` sube a 300 s.
+- **Worker**: tras terminar la importación registra `PRODUCT_BULK_IMPORT` en el
+  outbox y llama a `kick()` para volcarlo al relay sin esperar al barrido.
 - **Plantilla XLSX**: `erp-products-bulk.utils.ts` genera un ZIP `stored` + XML
   OOXML mínimo a mano (sin `exceljs` ni dependencias nuevas).
 - **Frontend**: `erp-products-bulk-import.component.ts` +
@@ -475,6 +519,11 @@ servidor, subida sin bloquear el request y procesamiento por lotes en la cola.
 | `BODY_LIMIT` | `40mb` | Límite del body JSON/urlencoded (importación). |
 | `ERP_IMPORT_CHUNK_SIZE` | `500` | Filas por INSERT batch (máx. 1000). |
 | `ERP_IMPORT_TXN_TIMEOUT_MS` | `300000` | `SET LOCAL statement_timeout` de la transacción de importación. |
+| `ERP_QUEUE_ENQUEUE_TIMEOUT_MS` | `3000` | Timeout de `queue.add`; con Redis caído el enqueue falla rápido y la importación queda `PENDING`. |
+| `ERP_QUEUE_DRAIN_DELAY_MS` | `60000` | Espera bloqueante del worker entre ciclos (evita sondeo en reposo). |
+| `ERP_QUEUE_STALLED_INTERVAL_MS` | `300000` | Intervalo de revisión de jobs `stalled`. |
+| `ERP_IMPORT_SWEEP_MS` | `600000` | Barrido de importaciones `PENDING` huérfanas. |
+| `ERP_IMPORT_STALE_PENDING_MS` | `120000` | Antigüedad mínima para reencolar una `PENDING`. |
 
 ### Tests
 

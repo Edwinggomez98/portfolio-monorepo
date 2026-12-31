@@ -5,6 +5,8 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
@@ -30,6 +32,8 @@ export const IMPORT_JOB = 'erp.products.bulk_import';
 /** Job en cola (BullMQ o cola en memoria): metadata del lote a procesar. */
 export interface ImportJobPayload {
   importJobId: number;
+  /** F2-03: requestId de la petición HTTP que creó el job (para correlacionar logs). */
+  requestId?: string;
 }
 
 /** Tamaño de chunk configurable (default 500 filas por INSERT). */
@@ -59,8 +63,11 @@ const MAX_ERRORS_STORED = 100;
  * hace polling y lo encuentra DONE.
  */
 @Injectable()
-export class ErpProductsBulkService {
+export class ErpProductsBulkService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(ErpProductsBulkService.name);
+  /** F2-04: barrido de importaciones PENDING huérfanas. */
+  private sweepTimer?: NodeJS.Timeout;
+  private closing = false;
 
   constructor(
     @InjectRepository(ErpImportJobEntity)
@@ -71,6 +78,65 @@ export class ErpProductsBulkService {
     @Inject(JOB_QUEUE) private readonly queue: JobQueue,
   ) {
     this.queue.register(IMPORT_JOB, (payload, attempt) => this.process(payload, attempt));
+  }
+
+  onModuleInit(): void {
+    // F2-04 (H11): si `queue.add` falló tras el commit (Redis caído), el job
+    // queda PENDING para siempre sin este barrido. Cada 10 min por defecto.
+    const sweepMs = Number(process.env.ERP_IMPORT_SWEEP_MS ?? 600_000);
+    const interval = Number.isFinite(sweepMs) && sweepMs > 0 ? sweepMs : 600_000;
+    this.sweepTimer = setInterval(() => void this.sweep(), interval);
+    this.sweepTimer.unref?.();
+    // F2-04: al volver Redis se reencolan las PENDING sin esperar al barrido.
+    this.queue.onOnline?.(() => void this.sweep());
+  }
+
+  onModuleDestroy(): void {
+    this.closing = true;
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+  }
+
+  /**
+   * F2-04: reencola importaciones que quedaron PENDING > 2 min (cola caída en
+   * el `enqueue` o job perdido). Idempotente: el handler salta los ya DONE.
+   * Solo se usan jobs con `started_at IS NULL` para no tocar RUNNING activos.
+   */
+  async sweep(): Promise<void> {
+    if (this.closing) return;
+    const staleMs = Number(process.env.ERP_IMPORT_STALE_PENDING_MS ?? 120_000);
+    const threshold = Number.isFinite(staleMs) && staleMs > 0 ? staleMs : 120_000;
+    const cutoff = new Date(Date.now() - threshold);
+    let orphans: ErpImportJobEntity[];
+    try {
+      orphans = await this.jobs
+        .createQueryBuilder('j')
+        .where('j.status = :status', { status: 'PENDING' })
+        .andWhere('j.started_at IS NULL')
+        .andWhere('j.created_at < :cutoff', { cutoff })
+        .orderBy('j.id', 'ASC')
+        .take(50)
+        .getMany();
+    } catch (err) {
+      this.logger.warn(`Barrido de importaciones falló: ${(err as Error).message}`);
+      return;
+    }
+    if (orphans.length === 0) return;
+    for (const job of orphans) {
+      try {
+        await this.queue.enqueue(
+          IMPORT_JOB,
+          { importJobId: job.id } satisfies ImportJobPayload,
+          `import-${job.id}`,
+          { timeoutMs: Number(process.env.ERP_QUEUE_ENQUEUE_TIMEOUT_MS ?? 3_000) },
+        );
+        this.logger.log({ importJobId: job.id }, 'Importación PENDING huérfana reencolada');
+      } catch (err) {
+        // Redis sigue caído: se queda PENDING y se reintenta en el próximo barrido.
+        this.logger.warn(`No se pudo reencolar importación #${job.id}: ${(err as Error).message}`);
+        break;
+      }
+    }
+    void this.queue.kick?.().catch(() => undefined);
   }
 
   // ── Validación ─────────────────────────────────────────────────────────
@@ -97,6 +163,8 @@ export class ErpProductsBulkService {
     fileName?: string;
     mode?: ImportJobMode;
     userId: number;
+    /** F2-03: requestId de la petición HTTP que encola el job. */
+    requestId?: string;
   }): Promise<{ jobId: number; status: ImportJobStatus; totalRows: number }> {
     const total = input.rows?.length ?? 0;
     this.assertRowLimit(total);
@@ -157,7 +225,26 @@ export class ErpProductsBulkService {
       return job;
     });
 
-    await this.queue.enqueue(IMPORT_JOB, { importJobId: created.id } satisfies ImportJobPayload, `import-${created.id}`);
+    // F2-04 (H11): el job ya está persistido; encolarlo NO debe tumbar el 202.
+    // Timeout de 3 s: si Redis está caído, la petición responde 202 igual y el
+    // job queda PENDING; el barrido lo reencola al volver Redis.
+    try {
+      await this.queue.enqueue(
+        IMPORT_JOB,
+        {
+          importJobId: created.id,
+          ...(input.requestId ? { requestId: input.requestId } : {}),
+        } satisfies ImportJobPayload,
+        `import-${created.id}`,
+        { timeoutMs: Number(process.env.ERP_QUEUE_ENQUEUE_TIMEOUT_MS ?? 3_000) },
+      );
+      void this.queue.kick?.().catch(() => undefined);
+    } catch (err) {
+      this.logger.warn(
+        { importJobId: created.id, requestId: input.requestId, err: err instanceof Error ? err : undefined },
+        `No se pudo encolar la importación (queda PENDING, la recupera el barrido): ${(err as Error).message}`,
+      );
+    }
 
     return { jobId: created.id, status: created.status, totalRows: total };
   }
@@ -187,7 +274,8 @@ export class ErpProductsBulkService {
   async process(payload: Record<string, unknown>, attempt = 1): Promise<void> {
     const importJobId = Number(payload?.['importJobId']);
     if (!Number.isFinite(importJobId)) return;
-    await this.runImport(importJobId, attempt);
+    const requestId = typeof payload?.['requestId'] === 'string' ? payload['requestId'] : undefined;
+    await this.runImport(importJobId, attempt, requestId);
   }
 
   private maxAttempts(): number {
@@ -195,10 +283,10 @@ export class ErpProductsBulkService {
     return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 3;
   }
 
-  private async runImport(jobId: number, attempt: number): Promise<void> {
+  private async runImport(jobId: number, attempt: number, requestId?: string): Promise<void> {
     const job = await this.jobs.findOneBy({ id: jobId });
     if (!job) {
-      this.logger.warn(`Job de importación ${jobId} no existe`);
+      this.logger.warn({ importJobId: jobId, requestId }, 'Job de importación inexistente');
       return;
     }
     // Idempotencia: si el worker ya lo terminó (reintento de BullMQ), no rehace nada.
@@ -341,9 +429,24 @@ export class ErpProductsBulkService {
           invalid,
         },
       });
+      // F2-04: aviso al relay tras el commit de la importación (no espera al barrido).
+      this.audit.kick();
+      this.logger.log(
+        { importJobId: job.id, requestId, attempt, status, inserted, skipped, invalid },
+        'Importación masiva terminada',
+      );
     } catch (err) {
       const message = (err as Error).message ?? 'Error inesperado';
-      this.logger.error(`Importación masiva #${job.id} falló (intento ${attempt}/${this.maxAttempts()}): ${message}`);
+      this.logger.error(
+        {
+          importJobId: job.id,
+          requestId,
+          attempt,
+          maxAttempts: this.maxAttempts(),
+          err: err instanceof Error ? err : undefined,
+        },
+        `Importación masiva #${job.id} falló (intento ${attempt}/${this.maxAttempts()}): ${message}`,
+      );
       // F0-05 (H6): un error técnico NO marca FAILED si quedan reintentos:
       // vuelve a PENDING (BullMQ reencola con backoff) y el reintento reanuda
       // el trabajo (los SKU ya insertados cuentan como skipped). FAILED solo

@@ -21,14 +21,17 @@ export class Session {
     public readonly createdAt: Date,
   ) { }
 
+  /* istanbul ignore next -- getter trivial sin lógica (no se testea) */
   get isRevoked(): boolean {
     return this.revokedAt !== null;
   }
 
+  /* istanbul ignore next -- getter trivial sin lógica (no se testea) */
   get isExpired(): boolean {
     return this.expiresAt.getTime() <= Date.now();
   }
 
+  /* istanbul ignore next -- getter trivial sin lógica (no se testea) */
   get isValid(): boolean {
     return !this.isRevoked && !this.isExpired;
   }

@@ -161,6 +161,8 @@ export function mapHeader(header: string[]): {
 } {
   const norm = (h: string) =>
     h
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
       .trim()
       .toUpperCase()
       .replace(/[\s-]+/g, '_')

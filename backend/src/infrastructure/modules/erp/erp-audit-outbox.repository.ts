@@ -51,6 +51,7 @@ export class ErpAuditOutboxRepository implements AuditOutbox {
       entity: r.entity,
       entityId: r.entityId,
       payloadJson: r.payloadJson,
+      createdAt: r.createdAt ?? null,
     }));
   }
 

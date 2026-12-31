@@ -1,6 +1,6 @@
 import { Injectable, inject, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, catchError, map, of, tap, timeout } from 'rxjs';
+import { Observable, catchError, map, of, tap, throwError, timeout } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { ErpRole } from '../../domain/models/erp.model';
 
@@ -86,10 +86,11 @@ export class ErpAuthService {
 
   /**
    * Auth check contra /me. Única fuente de verdad.
-   * - 200 → sesión válida (actualiza user signal).
-   * - 401 → sesión expirada: limpia y devuelve false.
-   * - Error de red / timeout → NO cierra sesión (devuelve false sin lanzar),
-   *   para que el guard/Interceptor distingan 401 de red.
+   * - 200 → sesión válida (actualiza user signal) y emite true.
+   * - 401 → sesión expirada: llama a logout (limpia el signal y revoca en
+   *   servidor) y emite false para que el guard redirija al login.
+   * - Error de red / 5xx: NO cierra sesión ni emite false; propaga el error
+   *   para que el guard deje pasar y la vista muestre su estado de error.
    */
   validateSession(): Observable<boolean> {
     return this.http
@@ -100,10 +101,11 @@ export class ErpAuthService {
         catchError((err: unknown) => {
           const status = err instanceof HttpErrorResponse ? err.status : 0;
           if (status === 401) {
-            this.logout();
+            this.logout().subscribe();
+            return of(false);
           }
-          // Error de red (0, timeout, etc.): no cierra sesión.
-          return of(false);
+          // Error de red / 503: no cierra sesión.
+          return throwError(() => err);
         }),
       );
   }

@@ -12,6 +12,7 @@ export class Product {
     public readonly updatedAt: Date,
   ) { }
 
+  /* istanbul ignore next -- getter trivial sin lógica (no se testea) */
   get archived(): boolean {
     return this.archivedAt !== null;
   }

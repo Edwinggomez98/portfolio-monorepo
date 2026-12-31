@@ -3,7 +3,9 @@ import { APP_GUARD } from '@nestjs/core';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { LoggerModule } from 'nestjs-pino';
 import { buildTypeOrmConfig } from './database.config';
+import { buildPinoHttpOptions } from './logging';
 import { ApiKeyGuard } from './infrastructure/guards/api-key.guard';
 import { DevicesModule } from './infrastructure/modules/devices/devices.module';
 import { SavedQuotesModule } from './infrastructure/modules/saved-quotes/saved-quotes.module';
@@ -15,6 +17,8 @@ import { ErpModule } from './infrastructure/modules/erp/erp.module';
       isGlobal: true,
       envFilePath: '.env',
     }),
+    // F2-03: logs JSON estructurados con requestId (X-Request-Id) y redacción.
+    LoggerModule.forRoot({ pinoHttp: buildPinoHttpOptions() }),
     ThrottlerModule.forRoot([
       {
         name: 'default',

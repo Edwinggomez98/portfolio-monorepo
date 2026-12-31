@@ -6,8 +6,10 @@
     "ng": "ng",
     "prestart": "node scripts/set-env.js --dev",
     "start": "ng serve",
+    "prebuild": "node scripts/set-env.js --dev",
     "build": "ng build",
     "build:prod": "node scripts/set-env.js && ng build --configuration production",
+    "prewatch": "node scripts/set-env.js --dev",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
     "lint": "ng lint"

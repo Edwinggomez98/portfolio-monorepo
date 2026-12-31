@@ -24,6 +24,7 @@ import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case
 import { RefreshUseCase } from '../../../application/use-cases/auth/refresh.use-case';
 import { buildErpConfig } from '../../config/erp.config';
 import { ErpHealthService } from './erp-health.service';
+import { ErpAuditQueueService } from './erp-audit-queue.service';
 import { SESSION_REPOSITORY, SessionRepository } from '../../../application/ports/output/session-repository.port';
 import { TOKEN_SERVICE, TokenService } from '../../../application/ports/output/token-service.port';
 import { Inject } from '@nestjs/common';
@@ -75,6 +76,7 @@ export class ErpAuthController {
     private readonly refreshUseCase: RefreshUseCase,
     private readonly config: ConfigService,
     private readonly health: ErpHealthService,
+    private readonly auditQueue: ErpAuditQueueService,
     @Inject(SESSION_REPOSITORY) private readonly sessions: SessionRepository,
     @Inject(TOKEN_SERVICE) private readonly tokens: TokenService,
   ) {
@@ -181,6 +183,8 @@ export class ErpAuthController {
     }
 
     const result = await this.loginUseCase.execute(dto.email, dto.password, this.erp.demoMode);
+    // F2-04: el LOGIN quedó en el outbox; avisar al relay tras responder.
+    this.auditQueue.kick();
 
     // Establecer cookies httpOnly (CSRF = HMAC(secret, sid) se calcula dentro).
     this.setAuthCookies(res, result.accessToken, result.refreshToken, result.sid);
@@ -225,6 +229,8 @@ export class ErpAuthController {
 
     // Establecer nuevas cookies de acceso y refresh.
     this.setAuthCookies(res, result.accessToken, result.refreshToken, result.sid);
+    // F2-04: TOKEN_REFRESH quedó en el outbox; avisar al relay.
+    this.auditQueue.kick();
 
     res.json({
       user: { id: result.user.id, email: result.user.email, role: result.user.role },
