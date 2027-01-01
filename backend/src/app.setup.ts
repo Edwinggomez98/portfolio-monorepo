@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 import { buildCorsOptions } from './cors.config';
 import { requestIdMiddleware } from './logging';
+import { recordHttpRequest } from './telemetry';
 import { ErpDomainErrorFilter } from './infrastructure/modules/erp/erp-error.filter';
 
 /**
@@ -43,6 +44,19 @@ export function configureApp(app: NestExpressApplication): void {
     if (req.path.startsWith('/api/erp/')) {
       res.setHeader('Cache-Control', 'no-store');
     }
+    next();
+  });
+
+  // F2-05: métrica HTTP por ruta plantilla (http.route), nunca por URL cruda:
+  // evita ids en etiquetas (alta cardinalidad) y datos personales. Express
+  // rellena `req.route` al enrutar; se mide al terminar la respuesta. Sin
+  // telemetría activa, `recordHttpRequest` es no-op (solo el listener 'finish').
+  app.use((req, res, next) => {
+    res.on('finish', () => {
+      const route = (req as { route?: { path?: string } }).route?.path;
+      const full = route ? `${req.baseUrl ?? ''}${route}` : req.baseUrl || req.path || '/';
+      recordHttpRequest(full, req.method, res.statusCode);
+    });
     next();
   });
 

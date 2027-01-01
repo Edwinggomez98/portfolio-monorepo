@@ -73,6 +73,8 @@ jobs:
           DB_NAME: portfolio_db
           REDIS_URL: redis://localhost:6379
         run: node scripts/verify-erp.js
+      - name: verify:iac (render.yaml + rewrites por host)
+        run: node scripts/verify-iac.js
       - name: API pública (pg-mem)
         run: node scripts/verify-public-api.js
       - name: API pública (Postgres)

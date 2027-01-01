@@ -19,10 +19,21 @@ export interface AuditTxContext {
   manager: unknown;
 }
 
+export interface AuditListOptions {
+  limit?: number;
+  offset?: number;
+}
+
+export interface AuditLogPage {
+  items: AuditLogRecord[];
+  total: number;
+}
+
 export interface AuditLogRepository {
   record(entry: AuditEntry, tx?: AuditTxContext): Promise<void>;
   existsByEventId(eventId: string): Promise<boolean>;
-  findAll(limit?: number): Promise<AuditLogRecord[]>;
+  /** Listado paginado con orden estable por (created_at DESC, id DESC). */
+  findPage(options?: AuditListOptions): Promise<AuditLogPage>;
 }
 
 export interface AuditLogRecord {

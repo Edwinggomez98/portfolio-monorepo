@@ -1,15 +1,23 @@
-# Cron semanal del ERP (ERP.md §8)
+# Cron semanal del ERP (ERP.md §8) — F2-06
 #
 # Ejecuta el reset de datos de demo todos los domingos a las 03:00.
-# Instala con: crontab -e  y pega la línea siguiente.
+# Instala con: crontab -e  y adapta la línea siguiente.
 #
-# Guardrails: el job se niega a correr si NODE_ENV=production o si
-# ALLOW_RESET!=true. Por eso el cron define NODE_ENV=development explícitamente
-# y ALLOW_RESET=true. En producción real NO se programa este cron.
+# Guardrails (los aplica el job y el wrapper demo-maintenance.js):
+#   - NODE_ENV=production bloquea siempre el reset.
+#   - Exige ALLOW_RESET=true explícito.
+#   - DB_SYNCHRONIZE=false: el cron NUNCA debe alterar el esquema. Antes este
+#     archivo usaba NODE_ENV=development, que con el `synchronize` antiguo
+#     (H5) podía tocar el esquema; ahora usa NODE_ENV=demo (tratado como
+#     entorno de demo, no de desarrollo).
+#   - Si se definen ERP_RESET_DB_HOST/PORT/NAME, la BD real debe coincidir con
+#     ese destino autorizado; si no, el reset se aborta.
 #
-# Backup lógico: el propio job ejecuta `pg_dump --format=custom` antes del
-# reset si ERP_BACKUP_ENABLED=true (por defecto guarda en backend/backups/).
-# Si pg_dump falla, el reset se aborta para no destruir datos sin respaldo.
+# Backup lógico: el propio job ejecuta `pg_dump --format=plain` por conexión
+# directa antes del reset si ERP_BACKUP_ENABLED=true (guarda en ERP_BACKUP_DIR,
+# por defecto backend/backups/). Si pg_dump falla, el reset se aborta.
+# Con la URL por pooler, define DATABASE_URL_DIRECT (o DB_DIRECT_HOST) para que
+# el dump use la conexión directa.
 #
-# Compilar antes: npm run build
-# 0 3 * * 0 cd /path/to/portfolio-monorepo/backend && NODE_ENV=development ALLOW_RESET=true ERP_BACKUP_ENABLED=true ERP_BACKUP_DIR=/var/backups/erp /usr/bin/node dist/jobs/reset-demo.job.js >> /var/log/erp-reset.log 2>&1
+# Compilar antes: npm run build:backend
+# 0 3 * * 0 cd /path/to/portfolio-monorepo/backend && NODE_ENV=demo ALLOW_RESET=true DB_SYNCHRONIZE=false ERP_BACKUP_ENABLED=true ERP_BACKUP_DIR=/var/backups/erp /usr/bin/node dist/jobs/reset-demo.job.js >> /var/log/erp-reset.log 2>&1

@@ -2,6 +2,7 @@ import { Inject, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nest
 import { AUDIT_LOG, AuditEntry, AuditLogRepository } from '../../../application/ports/output/audit-log.port';
 import { AUDIT_OUTBOX, AuditOutbox, OutboxRow } from '../../../application/ports/output/audit-outbox.port';
 import { JOB_QUEUE, JobQueue } from '../../../application/ports/output/job-queue.port';
+import { recordAuditOutboxAge } from '../../../telemetry';
 
 export const AUDIT_JOB = 'erp.audit.record';
 
@@ -125,6 +126,8 @@ export class ErpAuditQueueService implements OnModuleInit, OnModuleDestroy {
           return Math.min(min, t);
         }, now);
         const ageMs = now - oldest;
+        // F2-05: métrica de antigüedad del pendiente más viejo (no-op sin OTel).
+        recordAuditOutboxAge(ageMs / 1000);
         if (ageMs >= staleMs) {
           this.logger.warn(
             `Barrido de auditoría: ${pending.length} evento(s) pendientes, el más antiguo hace ${Math.round(ageMs / 1000)} s`,

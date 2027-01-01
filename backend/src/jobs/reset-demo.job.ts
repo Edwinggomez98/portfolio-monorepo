@@ -9,11 +9,14 @@
  * Reutiliza ErpResetService (mismo TRUNCATE + seed que el botón del admin),
  * por lo que el comportamiento es idéntico y no hay SQL duplicado.
  * Guardrails: se niega en NODE_ENV=production y si ALLOW_RESET!=true.
+ * F2-06: si `ERP_RESET_DB_HOST/PORT/NAME` están definidos, el destino de la BD
+ * debe coincidir exactamente (evita resetear la BD equivocada desde el cron).
  */
 import 'reflect-metadata';
 import * as path from 'path';
 import { NestFactory } from '@nestjs/core';
 import { createBackupIfEnabled } from './backup-demo';
+import { assertDestinationAllowed, sanitizeErrorMessage } from './backup-helpers';
 
 function loadEnv(): void {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -36,6 +39,16 @@ export async function runResetJob(): Promise<ResetJobResult> {
   }
   if (process.env.ALLOW_RESET !== 'true') {
     throw new Error('Reset bloqueado: ALLOW_RESET!=true');
+  }
+
+  // 0) Destino autorizado (opcional): si se configuró, la BD del job debe ser
+  //    exactamente esa. Se comprueba antes del backup y antes de tocar nada.
+  if (process.env.ERP_RESET_DB_HOST || process.env.ERP_RESET_DB_PORT || process.env.ERP_RESET_DB_NAME) {
+    const url = process.env.DATABASE_URL;
+    if (!url) {
+      throw new Error('Reset bloqueado: destino no autorizado (DATABASE_URL no definida)');
+    }
+    assertDestinationAllowed(url, process.env);
   }
 
   // 1) Backup lógico opcional ANTES de tocar la DB (si falla, no se resetea).
@@ -69,10 +82,11 @@ async function main(): Promise<void> {
       console.log(`Reset semanal de demo completado: ${JSON.stringify(result.summary ?? {})}`);
       process.exit(0);
     }
-    console.error(`Reset semanal falló: ${result.error ?? 'error desconocido'}`);
+    console.error(`Reset semanal falló: ${sanitizeErrorMessage(result.error ?? 'error desconocido')}`);
     process.exit(1);
   } catch (err) {
-    console.error((err as Error).message);
+    // Nunca se imprime la URL ni credenciales en el log del cron.
+    console.error(sanitizeErrorMessage((err as Error).message));
     process.exit(2);
   }
 }

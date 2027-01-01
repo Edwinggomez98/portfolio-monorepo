@@ -23,6 +23,8 @@ import { ErpImportJobRows1798761600005 } from './migrations/1798761600005-erp-im
 import { PublicTables1798761600006 } from './migrations/1798761600006-public-tables';
 import { ErpIdempotencyRequestHash1798761600007 } from './migrations/1798761600007-erp-idempotency-request-hash';
 import { ErpSessions1798761600008 } from './migrations/1798761600008-erp-sessions';
+import { ErpAppendOnlyAudit1798761600009 } from './migrations/1798761600009-erp-append-only';
+import { ErpListIndexes1798761600010 } from './migrations/1798761600010-erp-list-indexes';
 
 const ENTITIES = [
   DeviceEntity,
@@ -51,6 +53,8 @@ const MIGRATIONS = [
   PublicTables1798761600006,
   ErpIdempotencyRequestHash1798761600007,
   ErpSessions1798761600008,
+  ErpAppendOnlyAudit1798761600009,
+  ErpListIndexes1798761600010,
 ];
 
 function isLocalHost(host: string): boolean {

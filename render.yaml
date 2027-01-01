@@ -1,14 +1,36 @@
 # Render Blueprint — API NestJS
 # https://render.com/docs/blueprint-spec
-# Configurar en el panel de Render: DATABASE_URL, API_KEY, CORS_ORIGIN
+#
+# F2-07 · Dos servicios, un blueprint:
+#  - `portfolio-api`          → producción (plan Starter, siempre despierto).
+#  - `portfolio-api-staging`  → staging (plan gratuito, rama de Neon propia).
+#
+# Los secretos NO se escriben aquí: se declaran con `sync: false` y se rellenan
+# en el panel de Render al crear/sincronizar el Blueprint. Las variables que
+# dependen del entorno (DATABASE_URL, API_KEY, CORS_ORIGIN, ERP_JWT_SECRET…)
+# también van con `sync: false`.
+#
+# Variables que debes rellenar por servicio en el panel:
+#   ambos:     DATABASE_URL, API_KEY, ERP_JWT_SECRET, ERP_CSRF_SECRET,
+#              DEMO_PASSWORD (si DEMO_MODE=true)
+#   staging:   DATABASE_URL = rama de Neon de staging (NUNCA la de producción)
+#   prod:      CORS_ORIGIN = https://portfolio-monorepo-two.vercel.app
+#   staging:   CORS_ORIGIN = https://<proyecto>-git-<rama>-<org>.vercel.app
+#              (o el dominio custom de staging, p. ej. https://staging.example.com)
+#   opcional:  DATABASE_URL_DIRECT (si DATABASE_URL pasa por el pooler de Neon),
+#              REDIS_URL, OTEL_EXPORTER_OTLP_ENDPOINT
+#
+# Validación local: `npm run verify:iac` (o `render blueprints validate render.yaml`).
 services:
   - type: web
     name: portfolio-api
     runtime: node
+    plan: starter
     rootDir: backend
     buildCommand: npm ci && npm run build
     startCommand: npm run start:prod
     healthCheckPath: /api/erp/health/live
+    autoDeployTrigger: commit
     envVars:
       - key: NODE_ENV
         value: production
@@ -19,3 +41,76 @@ services:
       # F1-07: sesión por cookies httpOnly; Bearer retirado en producción.
       - key: ERP_AUTH_BEARER_ENABLED
         value: "false"
+      # El reset semanal nunca corre contra la BD de producción (F2-06).
+      - key: ALLOW_RESET
+        value: "false"
+      - key: DB_SYNCHRONIZE
+        value: "false"
+      # F2-06: la demo expone las credenciales de login solo si DEMO_MODE=true.
+      - key: DEMO_MODE
+        value: "true"
+      # ── Secretos: se rellenan en el panel de Render (sync: false) ──
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_DIRECT
+        sync: false
+      - key: API_KEY
+        sync: false
+      - key: ERP_JWT_SECRET
+        sync: false
+      - key: ERP_CSRF_SECRET
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      # ── Dependen del host: se rellenan en el panel ──
+      - key: CORS_ORIGIN
+        sync: false
+
+  - type: web
+    name: portfolio-api-staging
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start:prod
+    healthCheckPath: /api/erp/health/live
+    autoDeployTrigger: commit
+    envVars:
+      # La API se comporta como producción (cookies __Host-, sin Swagger,
+      # Bearer off) aunque viva en el plan gratuito y apunte a la rama de Neon
+      # de staging. El reset semanal tampoco corre aquí.
+      - key: NODE_ENV
+        value: production
+      - key: DB_SSL
+        value: true
+      - key: CORS_ALLOW_VERCEL
+        value: true
+      - key: ERP_AUTH_BEARER_ENABLED
+        value: "false"
+      - key: ALLOW_RESET
+        value: "false"
+      - key: DB_SYNCHRONIZE
+        value: "false"
+      - key: DEMO_MODE
+        value: "true"
+      # ── Secretos: se rellenan en el panel de Render (sync: false) ──
+      # DATABASE_URL debe ser la rama de Neon de staging (no la de producción).
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_DIRECT
+        sync: false
+      - key: API_KEY
+        sync: false
+      - key: ERP_JWT_SECRET
+        sync: false
+      - key: ERP_CSRF_SECRET
+        sync: false
+      - key: DEMO_PASSWORD
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      # ── Dependen del host: se rellenan en el panel ──
+      - key: CORS_ORIGIN
+        sync: false

@@ -1,0 +1,179 @@
+name: Demo maintenance
+
+# F2-06 · Backup verificado y reset semanal de la demo.
+#
+# Flujo: pg_dump por conexión directa → restaurar en un Postgres temporal →
+# comparar conteos → cifrar → subir artefacto (30 días) → resetear.
+# Si el dump, la restauración o los conteos fallan, el reset NO se ejecuta.
+#
+# Requisitos (los cumple la persona, no el repositorio):
+#  - Environment `demo-maintenance` protegido (reviewers requeridos + solo rama
+#    `main`). Sus secretos se exponen SOLO en el step de ambiente.
+#  - Secretos del environment: `DEMO_DATABASE_URL`, `DEMO_DATABASE_URL_DIRECT`
+#    (opcional, conexión directa si la URL principal va por pooler),
+#    `BACKUP_ENCRYPTION_KEY` (passphrase, p. ej. `openssl rand -base64 32`) y
+#    `DEMO_RESET_CONFIRM` (= `confirm`).
+#  - Variables del environment: `DEMO_DB_HOST`, `DEMO_DB_PORT`, `DEMO_DB_NAME`.
+#  - La rama de Neon de la demo está suspendida/expira a los 30 días: mantiene
+#    la retención de backups (30 días) efectiva (GDPR art. 5, PLAN §7).
+#
+# Nunca se imprime DATABASE_URL: los scripts la reciben por env y sanean todos
+# los errores (`sanitizeErrorMessage`). `DATABASE_URL` ni siquiera se expone al
+# step de restore/compare (~10 s), solo al dump y al reset.
+
+on:
+  schedule:
+    # Domingos 03:00 UTC (04:00 en CET, 05:00 en CEST).
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+    inputs:
+      skip_reset:
+        description: 'Solo verificar el backup (no resetear la demo)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Un solo mantenimiento a la vez (modo manual o programado).
+concurrency:
+  group: demo-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintenance:
+    name: Backup → gzip → restore → compare → encrypt → reset
+    runs-on: ubuntu-latest
+    environment: demo-maintenance
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      # El runner de Ubuntu trae cliente de PostgreSQL por defecto; este step
+      # falla claro si pg_dump/psql no están disponibles.
+      - name: Verify PostgreSQL client
+        run: |
+          pg_dump --version
+          psql --version
+
+      - name: Install backend
+        working-directory: backend
+        run: npm ci
+
+      - name: Build backend
+        working-directory: backend
+        run: npm run build
+
+      # Postgres temporal (contenedor del job) para probar la restauración.
+      - name: Start temporary Postgres
+        run: |
+          docker run -d --name demo-restore-pg \
+            -e POSTGRES_USER=restore -e POSTGRES_PASSWORD=restore -e POSTGRES_DB=restore \
+            -p 55432:5432 postgres:16
+          for i in $(seq 1 30); do
+            if docker exec demo-restore-pg pg_isready -U restore -d restore >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Postgres temporal no arrancó" >&2
+          exit 1
+
+      # 1) pg_dump por conexión directa. Se guarda comprimido con gzip para que
+      #    horas de datos no superen los límites del runner (pg_dump plain de
+      #    decenas de MB → unos pocos MB gzip).
+      - name: Backup (pg_dump, conexión directa)
+        id: backup
+        env:
+          DATABASE_URL: ${{ secrets.DEMO_DATABASE_URL }}
+          DATABASE_URL_DIRECT: ${{ secrets.DEMO_DATABASE_URL_DIRECT }}
+          DEMO_BACKUP_DIR: ${{ github.workspace }}/backups
+        run: |
+          mkdir -p "$DEMO_BACKUP_DIR"
+          chmod 700 "$DEMO_BACKUP_DIR"
+          node backend/scripts/demo-backup.js --out "$DEMO_BACKUP_DIR/erp-demo.sql"
+          gzip -9 "$DEMO_BACKUP_DIR/erp-demo.sql"
+          ls -l "$DEMO_BACKUP_DIR/erp-demo.sql.gz"
+
+      # 2) Restaurar en el Postgres temporal y comparar conteos con el origen.
+      #    DATABASE_URL (origen, solo lectura de COUNT) se expone únicamente a
+      #    este step. Si algo falla, el run se detiene aquí y NO hay reset.
+      - name: Restore and compare counts
+        env:
+          TARGET_URL: postgresql://restore:restore@127.0.0.1:55432/restore
+          SOURCE_DATABASE_URL: ${{ secrets.DEMO_DATABASE_URL }}
+        run: |
+          gunzip -c "$GITHUB_WORKSPACE/backups/erp-demo.sql.gz" > "$GITHUB_WORKSPACE/backups/erp-demo.sql"
+          node backend/scripts/demo-restore.js \
+            --dump "$GITHUB_WORKSPACE/backups/erp-demo.sql" \
+            --report "$GITHUB_WORKSPACE/backups/restore-report.json"
+          rm -f "$GITHUB_WORKSPACE/backups/erp-demo.sql"
+
+      # 3) Cifrado del artefacto: AES-256 + PBKDF2-SHA256 (openssl).
+      #    Sin BACKUP_ENCRYPTION_KEY el archivo no se puede leer.
+      - name: Encrypt backup
+        env:
+          BACKUP_ENCRYPTION_KEY: ${{ secrets.BACKUP_ENCRYPTION_KEY }}
+        run: |
+          if [ -z "$BACKUP_ENCRYPTION_KEY" ]; then
+            echo "Falta el secreto BACKUP_ENCRYPTION_KEY" >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+            -pass stdin -in "$GITHUB_WORKSPACE/backups/erp-demo.sql.gz" \
+            -out "$GITHUB_WORKSPACE/backups/erp-demo.sql.gz.enc"
+          rm -f "$GITHUB_WORKSPACE/backups/erp-demo.sql.gz"
+          # Comprobación de que el archivo está cifrado: deshacer con la MISMA
+          # clave debe recuperar el gzip íntegro (y sin la clave no es legible).
+          printf '%s' "$BACKUP_ENCRYPTION_KEY" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+            -pass stdin -in "$GITHUB_WORKSPACE/backups/erp-demo.sql.gz.enc" \
+            | gzip -t || { echo "El artefacto cifrado no se puede descifrar con la clave" >&2; exit 1; }
+          ls -l "$GITHUB_WORKSPACE/backups/erp-demo.sql.gz.enc"
+
+      # 4) Subir el artefacto cifrado y el informe de verificación (30 días).
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        if: always() && steps.backup.outcome == 'success'
+        with:
+          name: erp-demo-backup-${{ github.run_id }}
+          path: |
+            backups/erp-demo.sql.gz.enc
+            backups/restore-report.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Cleanup temporary Postgres
+        if: always()
+        run: docker rm -f demo-restore-pg || true
+
+      # 5) Reset de la demo. Solo si el restore/comparación anteriores pasaron
+      #    (los steps previos ya abortaron el job si fallaron) y si el
+      #    environment protegido fue aprobado.
+      - name: Reset demo (NODE_ENV=demo, ALLOW_RESET=true, DB_SYNCHRONIZE=false)
+        if: ${{ !inputs.skip_reset }}
+        env:
+          DATABASE_URL: ${{ secrets.DEMO_DATABASE_URL }}
+          DATABASE_URL_DIRECT: ${{ secrets.DEMO_DATABASE_URL_DIRECT }}
+          NODE_ENV: demo
+          ALLOW_RESET: 'true'
+          DB_SYNCHRONIZE: 'false'
+          DEMO_RESET_CONFIRM: ${{ secrets.DEMO_RESET_CONFIRM }}
+          ERP_RESET_DB_HOST: ${{ vars.DEMO_DB_HOST }}
+          ERP_RESET_DB_PORT: ${{ vars.DEMO_DB_PORT }}
+          ERP_RESET_DB_NAME: ${{ vars.DEMO_DB_NAME }}
+          ERP_BACKUP_ENABLED: 'false'
+        run: node backend/scripts/demo-maintenance.js
+
+      # El temporal nunca debe quedar vivo si el job falló antes.
+      - name: Remove any leftover plaintext
+        if: always()
+        run: rm -f "$GITHUB_WORKSPACE/backups/erp-demo.sql" || true

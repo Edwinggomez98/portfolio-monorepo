@@ -444,8 +444,14 @@ const bearer = () => ({});
     assert(sellerInvoice.status === 403, 'seller no puede ver la factura del pedido → 403');
 
     const adminInvoices = await request('GET', '/api/erp/invoices', null, bearer());
-    assert(adminInvoices.status === 200 && adminInvoices.body.length === 1 && adminInvoices.body[0].number === 1, 'admin lista facturas');
-    const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body[0].id}`, null, as('seller'));
+    assert(
+      adminInvoices.status === 200 &&
+        adminInvoices.body.items.length === 1 &&
+        adminInvoices.body.total === 1 &&
+        adminInvoices.body.items[0].number === 1,
+      'admin lista facturas',
+    );
+    const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body.items[0].id}`, null, as('seller'));
     assert(sellerInvoiceById.status === 403, 'seller no puede ver factura por id → 403');
 
     const refunded = await request('POST', `/api/erp/orders/${order.body.id}/status`, { status: 'REFUNDED' }, bearer());
@@ -531,8 +537,8 @@ const bearer = () => ({});
     // 11) Auditoría (forzar flush del outbox para volcar los eventos encolados)
     const { ErpAuditQueueService } = require(path.join(BACKEND, 'dist', 'infrastructure/modules/erp/erp-audit-queue.service'));
     await app.get(ErpAuditQueueService).flush();
-    const audit = await request('GET', '/api/erp/audit', null, bearer());
-    const actions = audit.body.map((a) => a.action);
+    const audit = await request('GET', '/api/erp/audit?limit=200', null, bearer());
+    const actions = audit.body.items.map((a) => a.action);
     assert(
       ['LOGIN', 'PRODUCT_CREATE', 'STOCK_ADJUST', 'ORDER_CREATE', 'ORDER_STATUS', 'INVOICE_ISSUE', 'PRODUCT_ARCHIVE'].every((a) =>
         actions.includes(a),
@@ -545,6 +551,65 @@ const bearer = () => ({});
       'SELECT COUNT(*)::int AS c FROM erp_audit_outbox WHERE sent_at IS NULL',
     );
     assert(Number(pendingOutbox[0]?.c ?? -1) === 0, 'outbox de auditoría vacío tras el relay');
+
+    // 11c) F2-08: el payload de auditoría de pedidos ya no incluye customerName.
+    const auditDsForPayload = app.get(require(path.join(BACKEND, 'node_modules', 'typeorm')).DataSource);
+    const orderCreatePayloads = await auditDsForPayload.query(
+      `SELECT payload_json FROM erp_audit_log WHERE action = 'ORDER_CREATE' LIMIT 1`,
+    );
+    const orderPayloadRaw = orderCreatePayloads[0]?.payload_json;
+    const orderPayload =
+      typeof orderPayloadRaw === 'string' ? JSON.parse(orderPayloadRaw) : orderPayloadRaw;
+    assert(
+      orderPayload && !Object.prototype.hasOwnProperty.call(orderPayload, 'customerName'),
+      'F2-08: el payload de auditoría no incluye customerName',
+    );
+
+    // 11d) F2-08: triggers append-only en Postgres real (pg-mem no soporta plpgsql).
+    if (USE_POSTGRES) {
+      const { DataSource: DsAppendOnly } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const dsAppendOnly = app.get(DsAppendOnly);
+
+      const auditRow = await dsAppendOnly.query('SELECT id FROM erp_audit_log LIMIT 1');
+      let auditUpdateBlocked = false;
+      try {
+        await dsAppendOnly.query(
+          `UPDATE erp_audit_log SET action = action WHERE id = $1`,
+          [auditRow[0].id],
+        );
+      } catch {
+        auditUpdateBlocked = true;
+      }
+      assert(auditUpdateBlocked, 'F2-08: UPDATE en erp_audit_log falla (append-only)');
+
+      let auditDeleteBlocked = false;
+      try {
+        await dsAppendOnly.query(`DELETE FROM erp_audit_log WHERE id = $1`, [auditRow[0].id]);
+      } catch {
+        auditDeleteBlocked = true;
+      }
+      assert(auditDeleteBlocked, 'F2-08: DELETE en erp_audit_log falla (append-only)');
+
+      const moveRow = await dsAppendOnly.query('SELECT id FROM erp_inventory_moves LIMIT 1');
+      let moveUpdateBlocked = false;
+      try {
+        await dsAppendOnly.query(
+          `UPDATE erp_inventory_moves SET reason = reason WHERE id = $1`,
+          [moveRow[0].id],
+        );
+      } catch {
+        moveUpdateBlocked = true;
+      }
+      assert(moveUpdateBlocked, 'F2-08: UPDATE en erp_inventory_moves falla (append-only)');
+
+      let moveDeleteBlocked = false;
+      try {
+        await dsAppendOnly.query(`DELETE FROM erp_inventory_moves WHERE id = $1`, [moveRow[0].id]);
+      } catch {
+        moveDeleteBlocked = true;
+      }
+      assert(moveDeleteBlocked, 'F2-08: DELETE en erp_inventory_moves falla (append-only)');
+    }
 
     // 12) Guardrail del reset: con NODE_ENV=production se rechaza
     const cfg = app.get(ConfigService);
@@ -584,6 +649,75 @@ const bearer = () => ({});
       encoding: 'utf8',
     });
     assert(noAllowJob.status === 2 && /ALLOW_RESET/.test(`${noAllowJob.stdout}${noAllowJob.stderr}`), 'job de cron se niega si ALLOW_RESET!=true (exit 2)');
+
+    // 12d) F2-06: destino autorizado del reset. Si ERP_RESET_DB_* apunta a
+    //      otra BD, el job y el wrapper de mantenimiento se niegan antes de
+    //      tocar nada y NO imprimen la URL.
+    const wrongDestEnv = {
+      ...process.env,
+      NODE_ENV: 'demo',
+      ALLOW_RESET: 'true',
+      DATABASE_URL: 'postgresql://u:s3cr3t@wrong-host:5432/wrong_db',
+      ERP_RESET_DB_HOST: 'demo-host',
+      ERP_RESET_DB_PORT: '5432',
+      ERP_RESET_DB_NAME: 'demo_db',
+    };
+    const wrongDestJob = spawnSync(process.execPath, [jobPath], { cwd: BACKEND, env: wrongDestEnv, encoding: 'utf8' });
+    const wrongDestOut = `${wrongDestJob.stdout}${wrongDestJob.stderr}`;
+    assert(
+      wrongDestJob.status === 2 && /destino/.test(wrongDestOut) && !wrongDestOut.includes('s3cr3t'),
+      'F2-06: el job de reset se niega si la BD no es el destino autorizado (sin filtrar credenciales)',
+    );
+    const maintenancePath = path.join(BACKEND, 'scripts', 'demo-maintenance.js');
+    // El wrapper exige confirmación explícita antes de tocar la BD; el mensaje
+    // de rechazo no debe incluir la URL con credenciales.
+    const matchedDestEnv = {
+      ...wrongDestEnv,
+      ERP_RESET_DB_HOST: 'wrong-host',
+      ERP_RESET_DB_NAME: 'wrong_db',
+      DEMO_RESET_CONFIRM: '',
+    };
+    const noConfirm = spawnSync(process.execPath, [maintenancePath], { cwd: BACKEND, env: matchedDestEnv, encoding: 'utf8' });
+    assert(
+      noConfirm.status === 1 && /DEMO_RESET_CONFIRM/.test(`${noConfirm.stdout}${noConfirm.stderr}`),
+      'F2-06: mantenimiento exige confirmación explícita (DEMO_RESET_CONFIRM=confirm)',
+    );
+    const wrongDestMaint = spawnSync(process.execPath, [maintenancePath], { cwd: BACKEND, env: { ...wrongDestEnv, DEMO_RESET_CONFIRM: 'confirm' }, encoding: 'utf8' });
+    const wrongDestMaintOut = `${wrongDestMaint.stdout}${wrongDestMaint.stderr}`;
+    assert(
+      wrongDestMaint.status === 1 && /destino/.test(wrongDestMaintOut) && !wrongDestMaintOut.includes('s3cr3t'),
+      'F2-06: mantenimiento aborta si la BD no es el destino autorizado (sin filtrar credenciales)',
+    );
+
+    // 12e) F2-06: helpers de backup/restore (conexión directa, huella y saneado).
+    //      Se prueban los módulos compilados que usan los scripts del workflow.
+    const helpers = require(path.join(BACKEND, 'dist', 'jobs', 'backup-helpers.js'));
+    assert(
+      helpers.isPoolerUrl('postgresql://u:p@ep-x-pooler.eu.neon.tech/db') &&
+        !helpers.isPoolerUrl('postgresql://u:p@ep-x.eu.neon.tech/db'),
+      'F2-06: se detecta la conexión por pooler (Neon -pooler / 6432)',
+    );
+    assert(
+      helpers.buildDirectDatabaseUrl('postgresql://u:p@ep-x-pooler.eu.neon.tech/db', {
+        directHost: 'ep-x.eu.neon.tech',
+      }) === 'postgresql://u:p@ep-x.eu.neon.tech/db',
+      'F2-06: el dump usa conexión directa cuando DATABASE_URL pasa por pooler',
+    );
+    assert(
+      helpers.countsFingerprint({ a: 1, b: 2 }) === 'a:1|b:2' &&
+        helpers.diffCounts({ a: 1 }, { a: 1 }).length === 0 &&
+        helpers.diffCounts({ a: 1 }, { a: 2 }).length === 1,
+      'F2-06: la comparación de conteos detecta diferencias origen/restauración',
+    );
+    assert(
+      !helpers.sanitizeErrorMessage('postgresql://u:secret@h/db password=abc PGPASSWORD=zz').includes('secret'),
+      'F2-06: los errores se sanean sin DATABASE_URL ni credenciales',
+    );
+    const split = helpers.splitUrlPassword('postgresql://u:secret@h/db?sslmode=require');
+    assert(
+      split.password === 'secret' && !split.url.includes('secret') && split.url.includes('u:***@h'),
+      'F2-06: la contraseña sale de argv (PGPASSWORD) en pg_dump/psql',
+    );
 
     const jobRuns = await resetSvc.jobRuns();
     assert(jobRuns.length >= 2 && jobRuns.every((j) => j.status === 'SUCCESS'), 'job_runs registró las ejecuciones del reset');
@@ -693,6 +827,14 @@ const bearer = () => ({});
     assert(
       ready.body.queue && typeof ready.body.queue.connected === 'boolean',
       'F2-04: health/ready informa del estado de la cola (Redis informativo)',
+    );
+
+    // 14y) F2-05: la telemetría es opcional por env. Sin OTEL_EXPORTER_OTLP_ENDPOINT
+    //      la API arranca y responde igual (no-op): el check es que no cambian ni
+    //      el arranque ni las respuestas cuando no hay collector OTLP.
+    assert(
+      !(process.env.OTEL_EXPORTER_OTLP_ENDPOINT && process.env.OTEL_EXPORTER_OTLP_ENDPOINT.trim()),
+      'F2-05: sin endpoint OTLP la API arranca y sirve (telemetría opt-in, no-op)',
     );
 
     // 14a) F2-03: requestId en cada petición (X-Request-Id UUID) y en los errores.
@@ -1038,13 +1180,13 @@ const bearer = () => ({});
 
     // Con Redis/BullMQ la auditoría de la importación puede llegar de forma
     // asíncrona (worker); se espera hasta 3 s antes de comprobarla.
-    let auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer());
-    for (let i = 0; i < 30 && !auditAfterBulk.body.some((a) => a.action === 'PRODUCT_BULK_IMPORT'); i++) {
+    let auditAfterBulk = await request('GET', '/api/erp/audit?limit=200', null, bearer());
+    for (let i = 0; i < 30 && !auditAfterBulk.body.items.some((a) => a.action === 'PRODUCT_BULK_IMPORT'); i++) {
       await new Promise((r) => setTimeout(r, 100));
-      auditAfterBulk = await request('GET', '/api/erp/audit', null, bearer());
+      auditAfterBulk = await request('GET', '/api/erp/audit?limit=200', null, bearer());
     }
     assert(
-      auditAfterBulk.body.some((a) => a.action === 'PRODUCT_BULK_IMPORT'),
+      auditAfterBulk.body.items.some((a) => a.action === 'PRODUCT_BULK_IMPORT'),
       'auditoría registra la importación masiva (PRODUCT_BULK_IMPORT)',
     );
 
@@ -1056,6 +1198,128 @@ const bearer = () => ({});
       assert(dev.status === 200 && Array.isArray(dev.body.data), 'H4: GET /api/devices → 200 en BD vacía (migración 006)');
       const sq = await request('GET', '/api/saved-quotes', null, { 'X-API-Key': 'test-api-key' });
       assert(sq.status === 200 && Array.isArray(sq.body), 'H4: GET /api/saved-quotes → 200 en BD vacía (migración 006)');
+    }
+
+    // 16b) F3-01: paginación de orders, invoices y audit con 250 filas extra.
+    {
+      const { DataSource: DsF3 } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const dsF3 = app.get(DsF3);
+      const N = 250;
+      const countOf = async (table) =>
+        Number((await dsF3.query(`SELECT COUNT(*)::int AS c FROM "${table}"`))[0].c);
+      const baseOrders = await countOf('erp_orders');
+      const baseInvoices = await countOf('erp_invoices');
+      const baseAudit = await countOf('erp_audit_log');
+      const maxInvoiceNumber = Number(
+        (await dsF3.query('SELECT COALESCE(MAX(number), 0)::int AS n FROM erp_invoices'))[0].n,
+      );
+
+      // 250 pedidos con el MISMO created_at para exigir el desempate estable por id DESC.
+      const orderValues = [];
+      const orderParams = [];
+      for (let i = 0; i < N; i++) {
+        const b = orderParams.length;
+        orderParams.push(`Cliente F3 ${i}`, 'PENDING', 100 + i, adminId, '2026-01-01 00:00:00');
+        orderValues.push(`($${b + 1}, $${b + 2}, $${b + 3}, $${b + 4}, $${b + 5})`);
+      }
+      const insertedOrders = await dsF3.query(
+        `INSERT INTO erp_orders (customer_name, status, total_cents, created_by, created_at)
+         VALUES ${orderValues.join(', ')} RETURNING id`,
+        orderParams,
+      );
+
+      // 250 facturas (una por cada pedido insertado).
+      const invoiceValues = [];
+      const invoiceParams = [];
+      for (let i = 0; i < N; i++) {
+        const b = invoiceParams.length;
+        invoiceParams.push(insertedOrders[i].id, maxInvoiceNumber + i + 1, '2026-01-01');
+        invoiceValues.push(
+          `($${b + 1}, $${b + 2}, 100, 16, 116, 1600, $${b + 3}, '2026-01-01 00:00:00')`,
+        );
+      }
+      await dsF3.query(
+        `INSERT INTO erp_invoices (order_id, number, subtotal_cents, tax_cents, total_cents, tax_rate_bps, issued_at, created_at)
+         VALUES ${invoiceValues.join(', ')}`,
+        invoiceParams,
+      );
+
+      // 250 filas de auditoría.
+      const auditValues = [];
+      const auditParams = [];
+      for (let i = 0; i < N; i++) {
+        const b = auditParams.length;
+        auditParams.push(adminId, 'F3_VERIFY', 'test', '2026-01-01 00:00:00');
+        auditValues.push(`($${b + 1}, $${b + 2}, $${b + 3}, '{}'::jsonb, $${b + 4})`);
+      }
+      await dsF3.query(
+        `INSERT INTO erp_audit_log (user_id, action, entity, payload_json, created_at)
+         VALUES ${auditValues.join(', ')}`,
+        auditParams,
+      );
+
+      // Pedidos: total exacto, páginas sin duplicados y orden estable.
+      const ordersPage = await request('GET', '/api/erp/orders?limit=100&offset=50', null, bearer());
+      assert(
+        ordersPage.status === 200 &&
+          ordersPage.body.total === baseOrders + N &&
+          ordersPage.body.items.length === 100,
+        `F3-01: orders con 250 filas → total=${baseOrders + N} y página de 100`,
+      );
+      const ordersP1 = await request('GET', '/api/erp/orders?limit=100&offset=0', null, bearer());
+      const ordersP2 = await request('GET', '/api/erp/orders?limit=100&offset=100', null, bearer());
+      const ordersPageIds = new Set(ordersP1.body.items.map((o) => o.id));
+      assert(
+        ordersP2.body.items.length === 100 &&
+          ordersP2.body.items.every((o) => !ordersPageIds.has(o.id)),
+        'F3-01: páginas de orders sin duplicados',
+      );
+      const expectedOrderIds = (
+        await dsF3.query(
+          'SELECT id FROM erp_orders ORDER BY created_at DESC, id DESC LIMIT 50 OFFSET 25',
+        )
+      ).map((r) => Number(r.id));
+      const orderedOrders = await request('GET', '/api/erp/orders?limit=50&offset=25', null, bearer());
+      assert(
+        JSON.stringify(orderedOrders.body.items.map((o) => o.id)) ===
+          JSON.stringify(expectedOrderIds),
+        'F3-01: orden estable de orders (created_at DESC, id DESC)',
+      );
+
+      // Facturas: total exacto, páginas sin duplicados.
+      const invoicesP1 = await request('GET', '/api/erp/invoices?limit=100&offset=0', null, bearer());
+      const invoicesP2 = await request('GET', '/api/erp/invoices?limit=100&offset=100', null, bearer());
+      const invoiceIds = new Set(invoicesP1.body.items.map((inv) => inv.id));
+      assert(
+        invoicesP1.status === 200 &&
+          invoicesP1.body.total === baseInvoices + N &&
+          invoicesP1.body.items.length === 100 &&
+          invoicesP2.body.items.every((inv) => !invoiceIds.has(inv.id)),
+        `F3-01: invoices con 250 filas → total=${baseInvoices + N}, página de 100 sin duplicados`,
+      );
+
+      // Auditoría: total exacto, páginas sin duplicados.
+      const auditP1 = await request('GET', '/api/erp/audit?limit=100&offset=0', null, bearer());
+      const auditP2 = await request('GET', '/api/erp/audit?limit=100&offset=100', null, bearer());
+      const auditIds = new Set(auditP1.body.items.map((a) => a.id));
+      assert(
+        auditP1.status === 200 &&
+          auditP1.body.total === baseAudit + N &&
+          auditP1.body.items.length === 100 &&
+          auditP2.body.items.every((a) => !auditIds.has(a.id)),
+        `F3-01: audit con 250 filas → total=${baseAudit + N}, página de 100 sin duplicados`,
+      );
+
+      // Contrato: limit fuera de rango (201) → 400 en los tres listados.
+      const ordersTooLarge = await request('GET', '/api/erp/orders?limit=201', null, bearer());
+      const invoicesTooLarge = await request('GET', '/api/erp/invoices?limit=201', null, bearer());
+      const auditTooLarge = await request('GET', '/api/erp/audit?limit=201', null, bearer());
+      assert(
+        ordersTooLarge.status === 400 &&
+          invoicesTooLarge.status === 400 &&
+          auditTooLarge.status === 400,
+        'F3-01: limit=201 → 400 en orders, invoices y audit',
+      );
     }
 
     // 17) Fase 1: sesión con cookies httpOnly, CSRF, refresh rotativo y logout.

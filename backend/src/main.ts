@@ -1,3 +1,7 @@
+// F2-05: la telemetría se carga PRIMERO (antes de Nest, TypeORM y BullMQ) para
+// que las instrumentaciones de http/express/pg/ioredis parcheen los módulos al
+// importarse. Sin OTEL_EXPORTER_OTLP_ENDPOINT no hace nada.
+import { startTelemetry } from './telemetry';
 import { NestFactory } from '@nestjs/core';
 import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -6,6 +10,8 @@ import { AppModule } from './app.module';
 import { configureApp } from './app.setup';
 
 async function bootstrap() {
+  // Noop sin OTEL_EXPORTER_OTLP_ENDPOINT: no crea exporters ni providers.
+  const telemetry = startTelemetry();
   // La configuración HTTP (prefijo, helmet, pipes, filtro, CORS y body parser)
   // vive en app.setup.ts y se comparte con scripts/verify-erp.js. El body parser
   // (BODY_LIMIT, por defecto 40mb) debe aplicarse antes de crear la app para que
@@ -21,6 +27,15 @@ async function bootstrap() {
   // hook, Render/Vercel/CI reciben un apagado limpio; los jobs en vuelo
   // terminan o quedan para el siguiente arranque.
   app.enableShutdownHooks();
+  // F2-05: cerrar los providers OTel en el mismo apagado ordenado que
+  // `enableShutdownHooks()` (flush de spans antes de que salga el proceso).
+  if (telemetry.enabled) {
+    const shutdownTelemetry = (): void => {
+      void telemetry.shutdown().catch(() => undefined);
+    };
+    process.once('SIGTERM', shutdownTelemetry);
+    process.once('SIGINT', shutdownTelemetry);
+  }
   const logger = app.get(Logger);
 
   if (!isProd) {

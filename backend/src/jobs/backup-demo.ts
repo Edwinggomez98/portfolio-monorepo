@@ -10,7 +10,9 @@
  */
 import { spawn } from 'child_process';
 import { mkdirSync } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
+import { buildDirectDatabaseUrl, sanitizeErrorMessage, splitUrlPassword } from './backup-helpers';
 
 export interface BackupResult {
   skipped: boolean;
@@ -30,8 +32,9 @@ export async function createBackupIfEnabled(): Promise<BackupResult> {
     return { skipped: true };
   }
 
+  const rawDir = process.env.ERP_BACKUP_DIR || path.join(process.cwd(), 'backups');
   const backupDir = path.resolve(
-    process.env.ERP_BACKUP_DIR || path.join(process.cwd(), 'backups'),
+    rawDir.startsWith('~') ? path.join(os.homedir(), rawDir.slice(1)) : rawDir,
   );
   mkdirSync(backupDir, { recursive: true });
   const outputPath = path.join(backupDir, `erp-demo-${timestamp()}.dump`);
@@ -47,7 +50,19 @@ export async function createBackupIfEnabled(): Promise<BackupResult> {
 
   const databaseUrl = process.env.DATABASE_URL;
   if (databaseUrl) {
-    args.push('--dbname', databaseUrl);
+    // F2-06: pg_dump exige sesión directa. Si la URL principal va por un pooler
+    // (Neon `-pooler`, PgBouncer 6432), se usa DATABASE_URL_DIRECT o el host
+    // directo configurado; la credencial nunca se imprime.
+    const direct = buildDirectDatabaseUrl(databaseUrl, {
+      directUrl: process.env.DATABASE_URL_DIRECT,
+      directHost: process.env.DB_DIRECT_HOST,
+    });
+    // La contraseña no viaja en argv (visible con `ps`): se pasa por PGPASSWORD.
+    const { url, password } = splitUrlPassword(direct);
+    args.push('--dbname', url);
+    if (password && !process.env.PGPASSWORD) env.PGPASSWORD = password;
+    const sslmode = /[?&]sslmode=([^&]+)/i.exec(direct)?.[1];
+    if (!env.PGSSLMODE && sslmode) env.PGSSLMODE = sslmode;
   } else {
     const host = process.env.DB_HOST || 'localhost';
     args.push(
@@ -111,7 +126,7 @@ export async function createBackupIfEnabled(): Promise<BackupResult> {
       }
       reject(
         new Error(
-          `Backup lógico falló (pg_dump exit ${code}): ${stderr.trim() || 'sin detalle'}`,
+          `Backup lógico falló (pg_dump exit ${code}): ${sanitizeErrorMessage(stderr.trim()) || 'sin detalle'}`,
         ),
       );
     });

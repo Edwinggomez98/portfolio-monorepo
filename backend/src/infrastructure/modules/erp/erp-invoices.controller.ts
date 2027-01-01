@@ -3,13 +3,15 @@ import {
   Get,
   Param,
   ParseIntPipe,
+  Query,
   UseGuards,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
+import { PaginationQueryDto } from './erp-pagination.dto';
 
 /**
  * Facturas: numeración consecutiva, totales congelados.
@@ -24,9 +26,11 @@ export class ErpInvoicesController {
   constructor(private readonly orders: OrdersUseCase) { }
 
   @Get()
-  @ApiOperation({ summary: 'Listar facturas (solo admin)' })
-  list() {
-    return this.orders.listInvoices();
+  @ApiOperation({ summary: 'Listar facturas paginadas (solo admin)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'offset', required: false, type: Number })
+  list(@Query() query: PaginationQueryDto) {
+    return this.orders.listInvoices({ limit: query.limit, offset: query.offset });
   }
 
   @Get(':id')

@@ -244,7 +244,7 @@ curl -b cookies.txt -X POST http://localhost:3000/api/erp/products/1/stock \
 
 | Método | Ruta | Rol | Descripción |
 |---|---|---|---|
-| GET | `/` | admin, seller | Lista pedidos con sus líneas. |
+| GET | `/` | admin, seller | Lista pedidos **paginado**: `?limit=1..200` (default 50) y `?offset` (default 0). Devuelve `{ items, total }` con orden estable `(created_at DESC, id DESC)`; las líneas se cargan solo de los pedidos de la página. |
 | GET | `/:id` | admin, seller | Detalle de pedido con líneas. |
 | POST | `/` | admin, seller | Crea pedido `PENDING` y descuenta stock atómicamente. Acepta `Idempotency-Key`: un reintento con la misma clave devuelve el mismo pedido sin descontar stock dos veces. |
 | POST | `/:id/status` | **admin** | Transición de estado; `PENDING→PAID` emite factura. |
@@ -323,7 +323,7 @@ curl -b cookies.txt -X POST http://localhost:3000/api/erp/orders/3/status \
 
 | Método | Ruta | Rol | Descripción |
 |---|---|---|---|
-| GET | `/` | **admin** | Lista facturas (número descendente). |
+| GET | `/` | **admin** | Lista facturas **paginado**: `?limit=1..200` (default 50) y `?offset` (default 0). Devuelve `{ items, total }` con orden estable `(number DESC, id DESC)`. |
 | GET | `/:id` | **admin** | Factura por id (`404` si no existe). |
 
 ```json
@@ -351,20 +351,23 @@ curl -b cookies.txt -X POST http://localhost:3000/api/erp/orders/3/status \
 
 ### `GET /api/erp/audit`
 
-Devuelve las últimas entradas de `erp_audit_log`:
+Listado **paginado**: `?limit=1..200` (default 50) y `?offset` (default 0). Devuelve `{ items, total }` con orden estable `(created_at DESC, id DESC)`; `limit=201` → `400`.
 
 ```json
-[
-  {
-    "id": 12,
-    "userId": 1,
-    "action": "ORDER_STATUS",
-    "entity": "order",
-    "entityId": 3,
-    "payloadJson": { "status": "PAID" },
-    "createdAt": "2026-12-24T15:01:00.000Z"
-  }
-]
+{
+  "items": [
+    {
+      "id": 12,
+      "userId": 1,
+      "action": "ORDER_STATUS",
+      "entity": "order",
+      "entityId": 3,
+      "payloadJson": { "status": "PAID" },
+      "createdAt": "2026-12-24T15:01:00.000Z"
+    }
+  ],
+  "total": 1
+}
 ```
 
 Acciones registradas: `LOGIN`, `PRODUCT_CREATE`, `PRODUCT_UPDATE`, `STOCK_ADJUST`, `PRODUCT_ARCHIVE`, `ORDER_CREATE`, `ORDER_STATUS`, `INVOICE_ISSUE`.
@@ -385,6 +388,7 @@ Guardrails:
 - Lock transaccional evita dos resets simultáneos (`409`).
 - Registra cada ejecución en `erp_job_runs` (`RUNNING` → `SUCCESS`/`FAILED`).
 - En el job de cron, `ERP_BACKUP_ENABLED=true` ejecuta `pg_dump --format=custom` antes del reset; si el backup falla no se resetea.
+- Si se definen `ERP_RESET_DB_HOST/PORT/NAME`, el job y el workflow de mantenimiento (F2-06) se niegan a resetear si la BD real no es ese destino. El mantenimiento semanal corre en `.github/workflows/demo-maintenance.yml` (backup → restore → conteos → cifrado → reset).
 
 ```json
 {

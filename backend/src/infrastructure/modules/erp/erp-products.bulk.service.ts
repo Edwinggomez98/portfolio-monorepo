@@ -25,6 +25,7 @@ import {
   ValidatedProductRow,
 } from '../../../application/use-cases/catalog/product-bulk.validator';
 import { JOB_QUEUE, JobQueue } from '../../../application/ports/output/job-queue.port';
+import { recordImportFailure } from '../../../telemetry';
 import { ErpAuditQueueService } from './erp-audit-queue.service';
 
 export const IMPORT_JOB = 'erp.products.bulk_import';
@@ -451,15 +452,19 @@ export class ErpProductsBulkService implements OnModuleInit, OnModuleDestroy {
       // vuelve a PENDING (BullMQ reencola con backoff) y el reintento reanuda
       // el trabajo (los SKU ya insertados cuentan como skipped). FAILED solo
       // para el último intento.
+      const finalFailure = attempt >= this.maxAttempts();
+      // F2-05: solo los fallos definitivos por causa técnica cuentan en la
+      // métrica de §8 (razón acotada: sin datos del archivo ni de negocio).
+      if (finalFailure) recordImportFailure(classifyImportFailure(err));
       await this.jobs.update(job.id, {
-        status: attempt >= this.maxAttempts() ? 'FAILED' : 'PENDING',
+        status: finalFailure ? 'FAILED' : 'PENDING',
         processedRows: processed,
         insertedRows: inserted,
         skippedRows: skipped,
         invalidRows: invalid,
         errorsJson: storedErrors.slice(0, MAX_ERRORS_STORED),
         error: message,
-        finishedAt: attempt >= this.maxAttempts() ? new Date() : null,
+        finishedAt: finalFailure ? new Date() : null,
       });
       // Lanza para que BullMQ aplique backoff/reintento.
       throw err;
@@ -507,4 +512,18 @@ export class ErpProductsBulkService implements OnModuleInit, OnModuleDestroy {
       finishedAt: job.finishedAt,
     };
   }
+}
+
+/**
+ * F2-05: causa acotada de un fallo técnico de importación para la métrica
+ * `erp.import.failures` (sin datos del archivo ni del negocio).
+ */
+export function classifyImportFailure(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  if (/statement timeout|timeout/i.test(message)) return 'timeout';
+  if (/deadlock/i.test(message)) return 'deadlock';
+  if (/duplicate key|unique constraint|23505/i.test(message)) return 'duplicate';
+  if (/connection|ECONNREFUSED|ETIMEDOUT|ECONNRESET/i.test(message)) return 'connection';
+  if (/memory|heap/i.test(message)) return 'memory';
+  return 'unexpected';
 }

@@ -40,6 +40,7 @@ import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case
 import { RefreshUseCase } from '../../../application/use-cases/auth/refresh.use-case';
 import { ProductsUseCase } from '../../../application/use-cases/catalog/products.use-case';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
+import { AuditUseCase } from '../../../application/use-cases/audit/audit.use-case';
 
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { ErpAuthController } from './erp-auth.controller';
@@ -99,6 +100,7 @@ const ENTITIES = [
     ProductsUseCase,
     ErpProductsBulkService,
     OrdersUseCase,
+    AuditUseCase,
     ErpAuthGuard,
     ErpAuditQueueService,
     ErpHealthService,

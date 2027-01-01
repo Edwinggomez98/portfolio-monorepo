@@ -1,37 +1,93 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "npm run build:prod",
   "outputDirectory": "dist/portfolio-frontend/browser",
   "installCommand": "npm install --legacy-peer-deps",
   "rewrites": [
-    { "source": "/api/erp/:path*", "destination": "https://portfolio-api-dzjw.onrender.com/api/erp/:path*" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/api/erp/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": "portfolio-monorepo-two.vercel.app"
+        }
+      ],
+      "destination": "https://portfolio-api-dzjw.onrender.com/api/erp/:path*"
+    },
+    {
+      "source": "/api/erp/:path*",
+      "has": [
+        {
+          "type": "host",
+          "value": {
+            "suf": ".vercel.app",
+            "neq": "portfolio-monorepo-two.vercel.app"
+          }
+        }
+      ],
+      "destination": "https://portfolio-api-staging.onrender.com/api/erp/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
     {
+      "source": "/api/erp/:path*",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-store"
+        }
+      ]
+    },
+    {
       "source": "/assets/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     },
     {
       "source": "/assets/cv-edwing-gomez-en.pdf",
       "headers": [
-        { "key": "Cache-Control", "value": "no-cache, no-store, must-revalidate" }
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        }
       ]
     },
     {
       "source": "/(.*\\.js|.*\\.css)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     },
     {
       "source": "/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "X-Frame-Options", "value": "DENY" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "Content-Security-Policy", "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self' https://formspree.io https://*.onrender.com https://*.vercel.app http://localhost:3000" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: https: blob:; connect-src 'self' https://formspree.io https://*.onrender.com https://*.vercel.app http://localhost:3000"
+        }
       ]
     }
   ]

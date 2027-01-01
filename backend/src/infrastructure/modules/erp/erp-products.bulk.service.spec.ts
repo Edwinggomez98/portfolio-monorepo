@@ -1,4 +1,4 @@
-import { ErpProductsBulkService } from './erp-products.bulk.service';
+import { classifyImportFailure, ErpProductsBulkService } from './erp-products.bulk.service';
 
 /**
  * F2-04 (H11): el `queue.add` puede fallar tras el commit de la importación.
@@ -138,5 +138,24 @@ describe('ErpProductsBulkService (F2-04)', () => {
       expect.anything(),
     );
     svc.onModuleDestroy();
+  });
+});
+
+describe('classifyImportFailure (F2-05)', () => {
+  it('clasifica la causa técnica con una etiqueta acotada', () => {
+    expect(classifyImportFailure(new Error('canceling statement due to statement timeout'))).toBe('timeout');
+    expect(classifyImportFailure(new Error('deadlock detected'))).toBe('deadlock');
+    expect(classifyImportFailure(new Error('duplicate key value violates unique constraint'))).toBe('duplicate');
+    expect(classifyImportFailure(new Error('connect ECONNREFUSED 10.0.1'))).toBe('connection');
+    expect(classifyImportFailure(new Error('JavaScript heap out of memory'))).toBe('memory');
+    expect(classifyImportFailure(new Error('cualquier otra cosa'))).toBe('unexpected');
+    expect(classifyImportFailure(undefined)).toBe('unexpected');
+  });
+
+  it('nunca incluye datos del mensaje en la etiqueta (siempre ≤ 64 chars)', () => {
+    const reason = classifyImportFailure(new Error('fallo con secreto-1234 y archivo.csv'));
+    expect(reason).toBe('unexpected');
+    expect(reason.length).toBeLessThanOrEqual(64);
+    expect(reason).not.toMatch(/secreto|archivo/);
   });
 });

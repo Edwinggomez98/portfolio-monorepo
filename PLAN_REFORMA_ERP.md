@@ -220,19 +220,21 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
   - **Descripción:** relay disparado tras el commit y barrido cada 10 min; `drainDelay` de 60 s y `stalledInterval` de 300 s por env; timeout de 3 s al encolar. El barrido reencola importaciones `PENDING` de más de 2 min. Añadir `enableShutdownHooks()` y `GET /health/ready` (BD obligatoria, Redis informativo).
   - **Aceptación:** con Redis parado, vender da 201 e importar da 202 en menos de 5 s; al volver Redis, ambos se completan; en reposo no hay consultas SQL durante 9 min.
   - **Prompt:** «Cambia el sondeo de 2 s por kick() tras commit más barrido lento. Añade recuperación de importaciones, timeout de encolado, readiness y cierre ordenado. Mantén handlers idempotentes.»
-- [ ] **F2-05 · Trazas y métricas** — M · Riesgo medio · Dep: F2-03
+- [x] **F2-05 · Trazas y métricas** — M · Riesgo medio · Dep: F2-03
   - **Descripción:** `BE/telemetry.ts` cargado primero en `main.ts`; HTTP, `pg` e `ioredis` por OTLP; activo solo con `OTEL_EXPORTER_OTLP_ENDPOINT`. Métricas de §8.
   - **Aceptación:** un pedido muestra HTTP → SQL en una traza; sin endpoint no hay errores; la memoria se mantiene por debajo de 400 MB.
   - **Prompt:** «Añade OpenTelemetry opcional por env con las métricas de §8. Sin etiquetas de alta cardinalidad ni datos personales.»
 - [ ] **F2-06 · Backup verificado y reset semanal** `[REVISIÓN HUMANA]` — M · Riesgo alto · Dep: F0-03, F0-08
+  - **Estado:** implementado (en revisión humana). `.github/workflows/demo-maintenance.yml`, scripts, guardrails y `reset-demo.cron` corregido (`NODE_ENV=demo`, `DB_SYNCHRONIZE=false`). Los checks automáticos de `verify:erp` pasan; falta validar el workflow real en GitHub (environment `demo-maintenance` creado a mano) y confirmar la retención en el panel de Neon.
   - **Descripción:** `.github/workflows/demo-maintenance.yml`, semanal y manual: `pg_dump` por conexión directa → restaurar en un Postgres temporal → comparar conteos → subir cifrado → resetear con `NODE_ENV=demo`, `ALLOW_RESET=true` y `DB_SYNCHRONIZE=false`. Corregir también `reset-demo.cron`.
   - **Aceptación:** si la restauración o los conteos fallan, no hay reset; el artefacto no se puede leer sin la clave.
   - **Prompt:** «Crea el workflow backup→restore→compare→encrypt→reset con concurrency group y environment protegido. Nunca imprimas DATABASE_URL.»
 - [ ] **F2-07 · Staging e IaC** `[REVISIÓN HUMANA]` — M · Riesgo medio · Dep: F1-03
+  - **Estado:** implementado (en revisión humana). `render.yaml` declara `portfolio-api` (Starter) y `portfolio-api-staging` (free) con variables fijas y secretos `sync: false`; `frontend/vercel.json` separa los rewrites de `/api/erp` por host (producción → API de producción; cualquier otro host → staging). `npm run verify:iac` valida el blueprint (sin `render` CLI) y las contramuestras de host. Falta crear el Blueprint con el servicio de staging existente, la rama de Neon de staging y rellenar secretos/variables en el panel (CORS_ORIGIN de staging incluido).
   - **Descripción:** ampliar `render.yaml` con el servicio de staging y todas las variables (`sync: false` en secretos). Rewrite por host: producción → API de producción; cualquier otro → staging. La persona crea la rama de Neon.
   - **Aceptación:** ningún preview escribe en la BD de producción; el blueprint valida.
   - **Prompt:** «Declara staging y producción en render.yaml y separa los rewrites por host. Deja placeholders para las URL y secretos que debe completar la persona.»
-- [ ] **F2-08 · Auditoría append-only** — S · Riesgo medio · Dep: F0-02
+- [ ] **F2-08 · Auditoría append-only** — S · Riesgo medio · Dep: F0-02 · _código hecho; `verify:erp` (pg-mem) 130 checks OK y 4 specs de migración; pendiente: ejecutar `verify:erp:pg` contra Postgres real (Docker no disponible en el entorno)_
   - **Descripción:** migración `1798761600009`: trigger que rechaza `UPDATE`/`DELETE` en `erp_audit_log` y `erp_inventory_moves`; omitir en `pg-mem`. Quitar `customerName` del payload de auditoría.
   - **Aceptación:** en Postgres, `UPDATE` y `DELETE` fallan; el reset por `TRUNCATE` funciona.
   - **Prompt:** «Añade triggers append-only, detectando pg-mem con SELECT version(). Documenta que un propietario de la BD aún puede desactivarlos.»
@@ -241,7 +243,7 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
 
 **Objetivo:** listados y KPI correctos con más de 200 filas. **DoD:** H12 cerrado y SLO de latencia medidos.
 
-- [ ] **F3-01 · Paginación en backend** — M · Riesgo medio · Dep: F1-07
+- [x] **F3-01 · Paginación en backend** — M · Riesgo medio · Dep: F1-07
   - **Descripción:** aplicar §5.4 a `orders`, `invoices` y `audit`: DTO, puerto, caso de uso y repositorio. Migración `1798761600010`: índice `(created_at DESC, id DESC)` en pedidos y auditoría.
   - **Aceptación:** con 250 filas, `total=250`; páginas sin duplicados; `limit=201` → 400.
   - **Prompt:** «Pagina orders, invoices y audit con el contrato de §5.4 y orden estable por id. Carga las líneas solo de los pedidos de la página.»
@@ -290,6 +292,28 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
   - **Descripción:** ADR breves de §3.1, runbooks de §8, evidencias en README y número real de checks. Corregir lo que `RELIABILITY.md` y `ERP.md` §15 afirman y el código no cumplía.
   - **Aceptación:** cada afirmación enlaza a código, test o medición.
   - **Prompt:** «Sincroniza ERP.md, README y docs con el código final. Elimina toda afirmación que no puedas respaldar con un archivo o test.»
+
+  ### Fase 5 — Asistente IA
+
+**Objetivo:** consultar y operar el ERP en lenguaje natural. **DoD:** leer, crear y pagar desde el chat, sin escrituras sin confirmar.
+
+- [ ] **F5-01 · Asistente de solo lectura** — M · Riesgo medio · Dep: F1-07, F2-03
+  - **Descripción:** puerto `LlmClient` y adaptador DeepSeek con `fetch` (modelo `deepseek-flash`, sin razonamiento). `POST /api/erp/assistant/chat` con `buscar_productos` y `listar_pedidos`, que llaman a casos de uso existentes. Máximo 4 vueltas de herramientas y 10 resultados. Env: `ASSISTANT_ENABLED`, `DEEPSEEK_API_KEY`. Límite de 10 mensajes/min por usuario y 100/día en total. No enviar nombres de clientes ni emails de la BD.
+  - **Aceptación:** con un LLM falso, los tests cubren respuesta, herramienta, límite y proveedor caído (503); sin clave, el ERP arranca igual.
+  - **Prompt:** «Crea el asistente de solo lectura respetando la arquitectura hexagonal, sin SDK nuevos. CI nunca llama a la API real.»
+- [ ] **F5-02 · Acciones con confirmación** — M · Riesgo alto · Dep: F5-01
+  - **Descripción:** `crear_producto` y `pagar_pedido` solo devuelven una propuesta firmada (HMAC: usuario, acción, argumentos, caduca en 5 min). `POST /api/erp/assistant/confirm` verifica firma y rol, valida los argumentos y ejecuta el caso de uso.
+  - **Aceptación:** sin confirmar no cambia nada; `seller`, firma alterada o caducada se rechazan; confirmar dos veces no duplica producto ni factura.
+  - **Prompt:** «El modelo propone y nunca ejecuta escrituras. Reutiliza validaciones y casos de uso. Sin SQL libre ni shell.»
+- [ ] **F5-03 · Chat en Angular** — M · Riesgo bajo · Dep: F5-02
+  - **Descripción:** vista `/erp/assistant` con mensajes, estado de carga, error y tarjeta Confirmar/Cancelar que muestre los datos exactos. Historial solo en memoria, últimos 10 mensajes. Respuestas como texto, sin `innerHTML`.
+  - **Aceptación:** los cuatro ejemplos funcionan; cancelar no llama a `confirm`.
+  - **Prompt:** «Crea un chat mínimo con los estilos actuales del ERP. Sin streaming ni librerías.»
+  - Adaptador `LlmClient` compatible con la API de OpenAI, con `fetch`.
+  Env: `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` (sustituyen a `DEEPSEEK_API_KEY`).
+  Por defecto: `https://api.z.ai/api/paas/v4` y `glm-4.7-flash`.
+- Aceptación extra: prueba manual con 20 frases en español; al menos 18 eligen
+  la herramienta y los argumentos correctos. Un 429 muestra un aviso claro.
 
 ## 5. Contratos Técnicos Clave
 

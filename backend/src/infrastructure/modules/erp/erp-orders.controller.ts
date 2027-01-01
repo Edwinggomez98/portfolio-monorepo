@@ -8,11 +8,12 @@ import {
   Param,
   ParseIntPipe,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { ConfigService } from '@nestjs/config';
-import { ApiBearerAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiProperty, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
   ArrayMinSize,
@@ -30,8 +31,10 @@ import { ErpCsrfGuard } from '../../guards/erp-csrf.guard';
 import { Roles } from '../../guards/roles.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
+import { recordOrderPaid } from '../../../telemetry';
 import { ErpAuditQueueService } from './erp-audit-queue.service';
 import { buildErpConfig } from '../../config/erp.config';
+import { PaginationQueryDto } from './erp-pagination.dto';
 
 export class CreateOrderLineDto {
   @ApiProperty({ example: 1 })
@@ -89,9 +92,11 @@ export class ErpOrdersController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Listar pedidos (admin y vendedor)' })
-  list() {
-    return this.orders.list();
+  @ApiOperation({ summary: 'Listar pedidos paginados (admin y vendedor)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number })
+  @ApiQuery({ name: 'offset', required: false, type: Number })
+  list(@Query() query: PaginationQueryDto) {
+    return this.orders.list({ limit: query.limit, offset: query.offset });
   }
 
   @Get(':id')
@@ -153,12 +158,17 @@ export class ErpOrdersController {
     @Body() dto: TransitionOrderDto,
     @CurrentUser() user: ErpUserContext,
   ) {
+    const startedAt = Date.now();
     const order = await this.orders.transition(
       id,
       dto.status,
       Math.round(this.erp.taxRate * 100),
       user.id,
     );
+    // F2-05: pedido facturado (paso a PAID) — contador + latencia (no-op sin OTel).
+    if (dto.status === 'PAID') {
+      recordOrderPaid(order.status, Date.now() - startedAt);
+    }
     // ORDER_STATUS / INVOICE_ISSUE se registran en el outbox dentro de la
     // transacción de updateStatus (cero pérdida).
     return order;

@@ -1,6 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import {
+  InvoiceListOptions,
+  InvoicePage,
   ORDER_REPOSITORY,
+  OrderListOptions,
+  OrderPage,
   OrderRepository,
 } from '../../ports/output/order-repository.port';
 import { CreateOrderLineInput, Order } from '../../../domain/models/order.model';
@@ -13,8 +17,8 @@ export class OrdersUseCase {
     @Inject(ORDER_REPOSITORY) private readonly orders: OrderRepository,
   ) {}
 
-  list(): Promise<Order[]> {
-    return this.orders.findAll();
+  list(options: OrderListOptions = {}): Promise<OrderPage> {
+    return this.orders.findPage(options);
   }
 
   async getById(id: number): Promise<Order> {
@@ -57,7 +61,7 @@ export class OrdersUseCase {
     return invoice;
   }
 
-  listInvoices(): Promise<Invoice[]> {
-    return this.orders.findAllInvoices();
+  listInvoices(options: InvoiceListOptions = {}): Promise<InvoicePage> {
+    return this.orders.findInvoicePage(options);
   }
 }

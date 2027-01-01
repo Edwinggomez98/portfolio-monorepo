@@ -152,6 +152,7 @@ Nunca hagas `DELETE` físico de un producto con ventas asociadas. Usa soft delet
 | DROP DATABASE accidental | El cronjob nunca hace `DROP`. Ver §8. |
 | Secretos en el repo | `.gitignore` para `.env`. Revisa antes de cada push. |
 | Logs con datos sensibles | Implementado (F2-03): pino con `requestId` (`X-Request-Id`, solo UUID) y allowlist de cabeceras; nunca se registran cookies, `authorization`, `x-api-key` ni cuerpos de petición; redacción de contraseñas y tokens. |
+| Auditoría manipulable | Implementado (F2-08): triggers `BEFORE UPDATE OR DELETE` en `erp_audit_log` y `erp_inventory_moves` (migración `1798761600009`) que rechazan cambios; el `TRUNCATE` del reset sigue funcionando. El payload de auditoría de pedidos ya no incluye `customerName`. Límite: es append-only para la aplicación; el propietario de la BD puede desactivar los triggers (`ALTER TABLE ... DISABLE TRIGGER`). En `pg-mem` los triggers se omiten. |
 
 ### Middleware mínimo obligatorio
 
@@ -221,11 +222,12 @@ Domingo 03:00 → ejecutar script reset-demo
 ### Implementación
 
 - **Cron del sistema:** `0 3 * * 0 /usr/bin/node dist/jobs/reset-demo.job.js >> /var/log/erp-reset.log 2>&1` (archivo listo en `backend/scripts/reset-demo.cron`; compilar con `npm run build:backend` antes).
-- **GitHub Actions scheduled:** `on: schedule: - cron: '0 3 * * 0'` ejecutando `npm run verify:erp` / el job contra la DB de demo.
+- **GitHub Actions scheduled:** `.github/workflows/demo-maintenance.yml` (`cron: '0 3 * * 0'` y `workflow_dispatch`) ejecuta backup → restore → compare → cifrado → artefacto → reset contra la DB de demo (ver «Mantenimiento semanal (F2-06)» más abajo).
 - **Scheduler de la plataforma:** Railway Cron / Vercel Cron / Fly Machines.
 - **Implementación actual:** `ErpResetService` ejecuta `TRUNCATE` tabla por tabla con `RESTART IDENTITY CASCADE` (reutilizable en PostgreSQL y pg-mem), reinicia `erp_invoice_number_seq`, toma `pg_try_advisory_xact_lock` (conflicto → `409`) y registra cada ejecución en `erp_job_runs`. El entrypoint `src/jobs/reset-demo.job.ts` y `scripts/reset-demo.ts` reutilizan el mismo servicio y aplican los guardrails antes de inicializar Nest/DB. El seed descuenta el stock del pedido de ejemplo y registra su movimiento `OUT` para que el libro mayor sea coherente. La UI de auditoría (admin) muestra `erp_job_runs` y permite lanzar el reset manual.
-- **Backup lógico:** `src/jobs/backup-demo.ts` ejecuta `pg_dump --format=custom` antes del reset cuando `ERP_BACKUP_ENABLED=true` (directorio `ERP_BACKUP_DIR`, por defecto `backend/backups/`). Si el backup falla, el reset se aborta. El cron de `backend/scripts/reset-demo.cron` ya lo activa y apunta a `/var/backups/erp`. Restauración: `pg_restore --clean --if-exists --dbname <url> <archivo>.dump`.
+- **Backup lógico:** `src/jobs/backup-demo.ts` ejecuta `pg_dump --format=custom` antes del reset cuando `ERP_BACKUP_ENABLED=true` (directorio `ERP_BACKUP_DIR`, por defecto `backend/backups/`). Si el backup falla, el reset se aborta. El cron de `backend/scripts/reset-demo.cron` ya lo activa y apunta a `/var/backups/erp`. Desde F2-06 el dump usa conexión directa (`DATABASE_URL_DIRECT`/`DB_DIRECT_HOST` si `DATABASE_URL` pasa por pooler) y la contraseña va por `PGPASSWORD`, no en argv. Restauración: `pg_restore --clean --if-exists --dbname <url> <archivo>.dump` (dumps custom) o `psql --set ON_ERROR_STOP=1 --file <archivo>.sql` (dumps planos del workflow).
 - **Verificación:** `npm run verify:erp` corre 94 checks contra pg-mem, incluidos idempotencia del reset (dos seguidas), idempotencia HTTP (`Idempotency-Key`), guardrails del servicio y del job compilado (`NODE_ENV=production` y `ALLOW_RESET!=true`), los 21 checks de importación masiva (§15) y los de auth check (`auth/me` con y sin token, `auth/wake` con `instanceId`).
+- **Mantenimiento semanal (F2-06):** `.github/workflows/demo-maintenance.yml` (domingo 03:00 UTC y manual, `concurrency: demo-maintenance`, environment protegido `demo-maintenance`). Orden: `backend/scripts/demo-backup.js` (`pg_dump --format=plain` por conexión directa: `DATABASE_URL_DIRECT`/`DB_DIRECT_HOST` si la URL pasa por pooler) → `backend/scripts/demo-restore.js` (restaura en un Postgres 16 temporal y compara conteos por tabla; si falla, no hay reset) → cifrado `openssl enc -aes-256-cbc -pbkdf2` con `BACKUP_ENCRYPTION_KEY` + comprobación de descifrado → artefacto `erp-demo.sql.gz.enc` + `restore-report.json` (30 días) → `backend/scripts/demo-maintenance.js` (exige `NODE_ENV=demo`, `ALLOW_RESET=true`, `DB_SYNCHRONIZE=false`, `DEMO_RESET_CONFIRM=confirm` y destino autorizado `ERP_RESET_DB_HOST/PORT/NAME`). `reset-demo.cron` usa ya `NODE_ENV=demo` y `DB_SYNCHRONIZE=false`. Helpers y guardrails en `src/jobs/backup-helpers.ts`; la contraseña de la URL sale de argv para `pg_dump`/`psql` (`PGPASSWORD`) y todos los errores se sanean. `verify:erp` cubre los guardrails, la conexión directa, la comparación de conteos y el saneado.
 
 ### Guardrails obligatorios
 
@@ -347,6 +349,93 @@ Un README de portafolio bien hecho vale más que 500 líneas de código extra.
   nuevo. El reset llama a `queue.clear()` (`obliterate` en BullMQ, reseteo en
   memoria) tras el commit; si Redis está caído, el fallo se registra y el
   barrido recoge la importación pendiente.
+
+### Mantenimiento semanal (F2-06)
+- **Workflow:** `.github/workflows/demo-maintenance.yml`, domingo 03:00 UTC o manual
+  (`workflow_dispatch` con `skip_reset`). `concurrency: demo-maintenance`
+  (`cancel-in-progress: false`) y environment protegido `demo-maintenance`.
+- **Cadena:** `demo-backup.js` (`pg_dump --format=plain` por conexión directa)
+  → `demo-restore.js` (Postgres 16 temporal + comparación de conteos por tabla)
+  → gzip → `openssl enc -aes-256-cbc -pbkdf2` (con comprobación de descifrado)
+  → artefacto de 30 días (`erp-demo.sql.gz.enc` + `restore-report.json`)
+  → `demo-maintenance.js` (reset con `NODE_ENV=demo`, `ALLOW_RESET=true`,
+  `DB_SYNCHRONIZE=false`, `DEMO_RESET_CONFIRM=confirm`). Si el dump, la
+  restauración o los conteos fallan, **no hay reset**.
+- **Guardrails:** destino autorizado `ERP_RESET_DB_HOST/PORT/NAME` (si difiere,
+  aborta), `NODE_ENV=production` y `ALLOW_RESET!=true` bloquean, el
+  mantenimiento rechaza `DB_SYNCHRONIZE=true`. La contraseña sale de argv
+  (`PGPASSWORD`) y los errores se sanean (`sanitizeErrorMessage`): nunca se
+  imprime `DATABASE_URL`. Helpers en `src/jobs/backup-helpers.ts`.
+- **Cron del sistema:** `backend/scripts/reset-demo.cron` usa `NODE_ENV=demo` y
+  `DB_SYNCHRONIZE=false` (antes `development`, H5) y backup con conexión directa.
+- **Retención:** artefactos 30 días; la rama despreciable de Neon expira en 30
+  días (confirmar en el panel). `verify:erp` cubre los guardrails, la conexión
+  directa, la comparación de conteos y el saneado.
+
+### Staging e IaC (F2-07)
+- **Dos servicios en `render.yaml`:** `portfolio-api` (plan `starter`, producción y
+  siempre despierto) y `portfolio-api-staging` (plan `free`, se suspende a los
+  15 min de inactividad). Ambos: `runtime: node`, `rootDir: backend`,
+  `buildCommand: npm ci && npm run build`, `startCommand: npm run start:prod`,
+  `healthCheckPath: /api/erp/health/live`, `NODE_ENV=production`, `DB_SSL=true`,
+  `CORS_ALLOW_VERCEL=true`, `ERP_AUTH_BEARER_ENABLED=false`, `ALLOW_RESET=false`,
+  `DB_SYNCHRONIZE=false`.
+- **Secretos en el panel, nunca en el repo:** `DATABASE_URL`, `DATABASE_URL_DIRECT`,
+  `API_KEY`, `ERP_JWT_SECRET`, `ERP_CSRF_SECRET`, `DEMO_PASSWORD`, `REDIS_URL` y
+  `CORS_ORIGIN` se declaran con `sync: false`. Cada servicio rellena los suyos:
+  staging usa su propia rama de Neon (`DATABASE_URL` distinta) y su `CORS_ORIGIN`.
+- **Rewrites por host (`frontend/vercel.json`):** `/api/erp/:path*` con
+  `has: [{ type: host, value: portfolio-monorepo-two.vercel.app }]` →
+  `https://portfolio-api-dzjw.onrender.com/api/erp/:path*`; el siguiente rewrite
+  con host `suf: ".vercel.app"` y `neq: portfolio-monorepo-two.vercel.app` (cualquier
+  preview `*-git-*.vercel.app`) →
+  `https://portfolio-api-staging.onrender.com/api/erp/:path*`. El rewrite de
+  producción va **antes** del de staging y el fallback SPA a `/index.html` va
+  después de ambos. Un preview/staging nunca alcanza la API de producción.
+  Se añade `Cache-Control: no-store` a `/api/erp/:path*` en Vercel (cinturón y
+  tirantes sobre las cookies de sesión; la API ya lo emite).
+- **Límite de Vercel:** una condición `host` escrita como regex/string no coincide
+  con el host (Vercel compara literal), por eso el rewrite de staging usa el
+  objeto `{ suf, neq }` documentado. Un dominio custom de staging necesitaría
+  una tercera regla con su host exacto antes de la de `suf`.
+- **No se puede usar `vercel.ts` a la vez que `vercel.json`:** Vercel solo permite
+  uno de los dos. Si un host custom o el dominio de producción cambia, se edita
+  el rewrite de producción en `frontend/vercel.json` (y la constante `PROD_HOST`
+  de `scripts/verify-iac.js`).
+- **Verificación:** `npm run verify:iac` valida el YAML, las variables y los
+  secretos por servicio, y las contramuestras de host (producción → solo prod;
+  preview/staging → solo staging). No sustituye a `render blueprints validate`,
+  que valida contra el esquema de Render (requiere el Render CLI).
+- **Pendiente para la persona:** crear en Render el Blueprint con el servicio de
+  staging (o sincronizar el blueprint), crear la rama de Neon de staging, rellenar
+  los `sync: false` de ambos servicios y el `CORS_ORIGIN` de staging.
+
+### Trazas y métricas (F2-05)
+- **Opt-in por env:** OpenTelemetry se activa solo con `OTEL_EXPORTER_OTLP_ENDPOINT`.
+  Sin ese valor, `src/telemetry.ts` no crea exporters, ni providers, ni
+  instrumentaciones; los helpers de negocio (`recordHttpRequest`,
+  `recordOrderPaid`, `recordImportFailure`, `runInSpan`) son no-op y el coste
+  es un `if`. `verify:erp` exige que la API arranca y sirve igual sin endpoint.
+- **Instrumentación automática:** `http`, `express`, `pg` e `ioredis`, cargada
+  primero en `main.ts` (antes de Nest/TypeORM/BullMQ) para que los parches
+  apliquen a los módulos ya importados. Un pedido se ve como HTTP → negocio →
+  SQL en una misma traza.
+- **Sin datos personales ni alta cardinalidad:** HTTP usa `http.route` (plantilla,
+  p. ej. `/api/erp/orders/:id`), nunca la URL cruda; `pg` va con
+  `enhancedDatabaseReporting: false` (sin parámetros SQL); las importaciones se
+  etiquetan con una causa acotada (`timeout`, `deadlock`, `duplicate`,
+  `connection`, `memory`, `unexpected`). `service.name`/`service.version` viajan
+  en el `Resource`, no como etiquetas.
+- **Métricas (§8):** `erp.http.server.requests`, `erp.orders.paid`,
+  `erp.orders.paid.duration_ms`, `erp.audit.outbox.age_seconds` (antigüedad del
+  pendiente más viejo del outbox), `erp.import.failures` y
+  `erp.process.memory.rss_bytes`.
+- **Memoria acotada (riesgo 9):** temporality `DELTA`, batches de spans con
+  `ERP_OTEL_MAX_SPANS` (2048) y cola acotada. Activar en el plan gratuito de
+  Render (512 MB) es opt-in y conviene medir antes.
+- **Cierre ordenado:** el shutdown de `main.ts` (enganchado junto a
+  `enableShutdownHooks()`) desactiva las instrumentaciones y hace flush de
+  providers OTel antes de salir el proceso.
 
 ### Documentación
 

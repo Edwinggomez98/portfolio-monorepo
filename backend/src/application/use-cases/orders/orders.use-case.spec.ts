@@ -26,13 +26,13 @@ const makeInvoice = (id = 1, orderId = 1): Invoice => ({
 
 function makeFakes() {
   const orders = {
-    findAll: jest.fn(),
+    findPage: jest.fn(),
     findById: jest.fn(),
     createAtomically: jest.fn(),
     updateStatus: jest.fn(),
     findInvoiceByOrder: jest.fn(),
     findInvoiceById: jest.fn(),
-    findAllInvoices: jest.fn(),
+    findInvoicePage: jest.fn(),
   };
   const useCase = new OrdersUseCase(orders as never);
   return { orders, useCase };
@@ -111,15 +111,33 @@ describe('OrdersUseCase', () => {
       await expect(useCase.getInvoiceById(99)).rejects.toBeInstanceOf(DomainNotFoundError);
     });
 
-    it('list y listInvoices delegan en el repositorio', async () => {
+    it('list y listInvoices delegan en el repositorio con paginación', async () => {
       const { orders, useCase } = makeFakes();
-      orders.findAll.mockResolvedValue([makeOrder()]);
-      orders.findAllInvoices.mockResolvedValue([makeInvoice()]);
+      orders.findPage.mockResolvedValue({ items: [makeOrder()], total: 250 });
+      orders.findInvoicePage.mockResolvedValue({ items: [makeInvoice()], total: 250 });
 
-      await expect(useCase.list()).resolves.toHaveLength(1);
-      await expect(useCase.listInvoices()).resolves.toHaveLength(1);
-      expect(orders.findAll).toHaveBeenCalled();
-      expect(orders.findAllInvoices).toHaveBeenCalled();
+      await expect(useCase.list({ limit: 50, offset: 100 })).resolves.toEqual({
+        items: [expect.objectContaining({ id: 1 })],
+        total: 250,
+      });
+      await expect(useCase.listInvoices({ limit: 10, offset: 20 })).resolves.toEqual({
+        items: [expect.objectContaining({ id: 1 })],
+        total: 250,
+      });
+      expect(orders.findPage).toHaveBeenCalledWith({ limit: 50, offset: 100 });
+      expect(orders.findInvoicePage).toHaveBeenCalledWith({ limit: 10, offset: 20 });
+    });
+
+    it('list y listInvoices usan opciones vacías por defecto', async () => {
+      const { orders, useCase } = makeFakes();
+      orders.findPage.mockResolvedValue({ items: [], total: 0 });
+      orders.findInvoicePage.mockResolvedValue({ items: [], total: 0 });
+
+      await useCase.list();
+      await useCase.listInvoices();
+
+      expect(orders.findPage).toHaveBeenCalledWith({});
+      expect(orders.findInvoicePage).toHaveBeenCalledWith({});
     });
   });
 });

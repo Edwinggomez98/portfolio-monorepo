@@ -13,8 +13,29 @@ export interface CreateOrderInput {
   idempotency?: { scope: string; key: string; requestHash?: string };
 }
 
+export interface OrderListOptions {
+  limit?: number;
+  offset?: number;
+}
+
+export interface OrderPage {
+  items: Order[];
+  total: number;
+}
+
+export interface InvoiceListOptions {
+  limit?: number;
+  offset?: number;
+}
+
+export interface InvoicePage {
+  items: Invoice[];
+  total: number;
+}
+
 export interface OrderRepository {
-  findAll(): Promise<Order[]>;
+  /** Listado paginado con orden estable por (created_at DESC, id DESC). */
+  findPage(options?: OrderListOptions): Promise<OrderPage>;
   findById(id: number): Promise<Order | null>;
   /**
    * Crea un pedido de forma ATÓMICA (ERP.md §5.1):
@@ -38,5 +59,6 @@ export interface OrderRepository {
   ): Promise<Order>;
   findInvoiceByOrder(orderId: number): Promise<Invoice | null>;
   findInvoiceById(id: number): Promise<Invoice | null>;
-  findAllInvoices(): Promise<Invoice[]>;
+  /** Listado paginado con orden estable por (number DESC, id DESC). */
+  findInvoicePage(options?: InvoiceListOptions): Promise<InvoicePage>;
 }

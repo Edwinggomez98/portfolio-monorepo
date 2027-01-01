@@ -20,7 +20,8 @@ Módulo funcional en `/erp` pensado para mostrar criterio de negocio y arquitect
 - **Máquina de estados**: `PENDING → PAID → SHIPPED`, `PENDING → CANCELLED`, `PAID → REFUNDED`. Transición inválida → `422`.
 - **Facturación**: se emite solo al pasar a `PAID`, con numeración consecutiva de secuencia, snapshots de precio y totales congelados. Vista imprimible y descarga PDF (`jsPDF`) en `/erp/invoices/:id/print`.
 - **Auditoría**: login, productos, ajustes de stock, pedidos, transiciones y emisión de factura con `userId`.
-- **Reset semanal**: cron domingo 03:00 (`backend/scripts/reset-demo.cron`) con backup lógico previo (`pg_dump --format=custom`), `TRUNCATE` + seed (nunca `DROP DATABASE`), lock, guardrails (`NODE_ENV=production` bloquea siempre; exige `ALLOW_RESET=true`) e historial en `erp_job_runs`. Si el backup falla, el reset se aborta.
+- **Reset semanal**: `.github/workflows/demo-maintenance.yml` (domingo 03:00 UTC y manual) hace backup → restore en Postgres temporal → comparación de conteos → cifrado → artefacto (30 días) → reset; si el dump, la restauración o los conteos fallan, no hay reset. También `backend/scripts/reset-demo.cron` (`NODE_ENV=demo`, `DB_SYNCHRONIZE=false`) con backup lógico previo (`pg_dump --format=custom` por conexión directa), `TRUNCATE` + seed (nunca `DROP DATABASE`), lock, destino autorizado (`ERP_RESET_DB_HOST/PORT/NAME`), guardrails (`NODE_ENV=production` bloquea siempre; exige `ALLOW_RESET=true`) e historial en `erp_job_runs`. Si el backup falla, el reset se aborta.
+- **Staging e IaC**: `render.yaml` declara producción (`portfolio-api`, Starter) y staging (`portfolio-api-staging`, free, rama de Neon propia) con los secretos como `sync: false`; `frontend/vercel.json` enruta `/api/erp` por host (producción → API de producción, cualquier otro host → staging). `npm run verify:iac` valida ambos sin red.
 
 **Credenciales de demo** (solo visibles en `/erp/login` si `DEMO_MODE=true`; se leen de `backend/.env`):
 
@@ -38,9 +39,10 @@ DEMO_PASSWORD=j3kl12j53425o
 
 ```bash
 npm run verify:erp
+npm run verify:iac   # render.yaml + rewrites por host de frontend/vercel.json
 ```
 
-Compila el backend y ejecuta `scripts/verify-erp.js` contra `pg-mem` (Postgres en memoria): 94 checks de auth, RBAC, productos (listado paginado, búsqueda, summary, importación masiva XLSX/CSV), stock, pedidos atómicos, idempotencia HTTP (`Idempotency-Key`), outbox de auditoría, estados, facturas, auditoría, guardrails del job, rate limit y salud/redundancia.
+Compila el backend y ejecuta `scripts/verify-erp.js` contra `pg-mem` (Postgres en memoria): 129 checks de auth, RBAC, productos (listado paginado, búsqueda, summary, importación masiva XLSX/CSV), stock, pedidos atómicos, idempotencia HTTP (`Idempotency-Key`), outbox de auditoría, estados, facturas, auditoría, guardrails del job y del mantenimiento semanal (F2-06), rate limit y salud/redundancia.
 
 **Probar el reset manualmente**
 
@@ -50,6 +52,10 @@ npm run erp:reset
 
 # Reset con backup lógico previo (pg_dump --format=custom)
 # En backend/.env: ERP_BACKUP_ENABLED=true y opcionalmente ERP_BACKUP_DIR=./backups
+
+# Backup suelto y mantenimiento completo de la demo (F2-06; necesitan pg_dump/psql)
+npm run erp:backup
+npm run erp:demo-maintenance
 ```
 
 **Limitaciones conocidas (MVP)**

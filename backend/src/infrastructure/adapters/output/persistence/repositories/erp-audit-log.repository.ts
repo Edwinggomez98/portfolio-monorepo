@@ -4,10 +4,14 @@ import { EntityManager, Repository } from 'typeorm';
 import { ErpAuditLogEntity } from '../entities/erp-audit-log.entity';
 import {
   AuditEntry,
-  AuditLogRecord,
+  AuditListOptions,
+  AuditLogPage,
   AuditLogRepository,
   AuditTxContext,
 } from '../../../../../application/ports/output/audit-log.port';
+
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
 
 @Injectable()
 export class TypeOrmAuditLogRepository implements AuditLogRepository {
@@ -43,19 +47,25 @@ export class TypeOrmAuditLogRepository implements AuditLogRepository {
     return count > 0;
   }
 
-  async findAll(limit = 200): Promise<AuditLogRecord[]> {
-    const rows = await this.repo.find({
-      order: { createdAt: 'DESC' },
+  async findPage(options: AuditListOptions = {}): Promise<AuditLogPage> {
+    const limit = Math.min(Math.max(options.limit ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
+    const offset = Math.max(options.offset ?? 0, 0);
+    const [rows, total] = await this.repo.findAndCount({
+      order: { createdAt: 'DESC', id: 'DESC' },
+      skip: offset,
       take: limit,
     });
-    return rows.map((r) => ({
-      id: r.id,
-      userId: r.userId,
-      action: r.action,
-      entity: r.entity,
-      entityId: r.entityId,
-      payloadJson: r.payloadJson,
-      createdAt: r.createdAt,
-    }));
+    return {
+      items: rows.map((r) => ({
+        id: r.id,
+        userId: r.userId,
+        action: r.action,
+        entity: r.entity,
+        entityId: r.entityId,
+        payloadJson: r.payloadJson,
+        createdAt: r.createdAt,
+      })),
+      total,
+    };
   }
 }

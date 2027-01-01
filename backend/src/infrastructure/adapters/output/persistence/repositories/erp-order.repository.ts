@@ -8,6 +8,10 @@ import { ErpInventoryMoveEntity } from '../entities/erp-inventory-move.entity';
 import { ErpInvoiceEntity } from '../entities/erp-invoice.entity';
 import {
   CreateOrderInput,
+  InvoiceListOptions,
+  InvoicePage,
+  OrderListOptions,
+  OrderPage,
   OrderRepository,
 } from '../../../../../application/ports/output/order-repository.port';
 import {
@@ -30,6 +34,15 @@ import {
   InvalidOrderTransitionError,
 } from '../../../../../domain/exceptions/domain.exceptions';
 
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
+
+function normalizePage(options: { limit?: number; offset?: number }): { limit: number; offset: number } {
+  const limit = Math.min(Math.max(options.limit ?? DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
+  const offset = Math.max(options.offset ?? 0, 0);
+  return { limit, offset };
+}
+
 @Injectable()
 export class TypeOrmOrderRepository implements OrderRepository {
   constructor(
@@ -50,10 +63,16 @@ export class TypeOrmOrderRepository implements OrderRepository {
    */
   auditKick?: () => void;
 
-  async findAll(): Promise<Order[]> {
-    const rows = await this.ordersRepo.find({
-      order: { createdAt: 'DESC' },
-      take: 200,
+  /**
+   * Listado paginado con orden estable (created_at DESC, id DESC).
+   * Carga las líneas SOLO de los pedidos de la página actual.
+   */
+  async findPage(options: OrderListOptions = {}): Promise<OrderPage> {
+    const { limit, offset } = normalizePage(options);
+    const [rows, total] = await this.ordersRepo.findAndCount({
+      order: { createdAt: 'DESC', id: 'DESC' },
+      skip: offset,
+      take: limit,
     });
     const ids = rows.map((r) => r.id);
     const items = ids.length
@@ -71,6 +90,7 @@ export class TypeOrmOrderRepository implements OrderRepository {
           'product.sku AS product_sku',
         ])
         .where('item.order_id IN (:...ids)', { ids })
+        .orderBy('item.id', 'ASC')
         .getRawMany()
       : [];
 
@@ -90,7 +110,10 @@ export class TypeOrmOrderRepository implements OrderRepository {
       grouped.set(it.order_id, list);
     }
 
-    return rows.map((r) => this.toOrder(r, grouped.get(r.id) ?? []));
+    return {
+      items: rows.map((r) => this.toOrder(r, grouped.get(r.id) ?? [])),
+      total,
+    };
   }
 
   async findById(id: number): Promise<Order | null> {
@@ -328,7 +351,8 @@ export class TypeOrmOrderRepository implements OrderRepository {
             action: 'ORDER_CREATE',
             entity: 'order',
             entityId: savedOrder.id,
-            payload: { customerName: savedOrder.customerName, totalCents: savedOrder.totalCents },
+            // F2-08: sin PII (customerName) en el payload de auditoría.
+            payload: { totalCents: savedOrder.totalCents },
           },
         ],
         { manager },
@@ -417,9 +441,14 @@ export class TypeOrmOrderRepository implements OrderRepository {
     return row ? this.toInvoice(row) : null;
   }
 
-  async findAllInvoices(): Promise<Invoice[]> {
-    const rows = await this.invoicesRepo.find({ order: { number: 'DESC' }, take: 200 });
-    return rows.map((r) => this.toInvoice(r));
+  async findInvoicePage(options: InvoiceListOptions = {}): Promise<InvoicePage> {
+    const { limit, offset } = normalizePage(options);
+    const [rows, total] = await this.invoicesRepo.findAndCount({
+      order: { number: 'DESC', id: 'DESC' },
+      skip: offset,
+      take: limit,
+    });
+    return { items: rows.map((r) => this.toInvoice(r)), total };
   }
 
   /** Devuelve stock de un pedido cancelado y deja movimientos IN trazables. */
