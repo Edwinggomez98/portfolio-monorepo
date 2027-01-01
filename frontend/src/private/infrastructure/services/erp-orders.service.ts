@@ -1,8 +1,9 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Observable, map } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { ErpInvoice, ErpOrder } from '../../domain/models/erp.model';
+import { ErpInvoice, ErpOrder, ErpPage } from '../../domain/models/erp.model';
+import { normalizePage } from '../http/erp-pagination';
 
 export interface CreateOrderPayload {
   customerName: string;
@@ -11,13 +12,23 @@ export interface CreateOrderPayload {
   idempotencyKey?: string;
 }
 
+export interface PageQuery {
+  limit?: number;
+  offset?: number;
+}
+
 @Injectable({ providedIn: 'root' })
 export class ErpOrdersService {
   private http = inject(HttpClient);
   private apiUrl = `${environment.erpApiUrl}/erp/orders`;
 
-  list(): Observable<ErpOrder[]> {
-    return this.http.get<ErpOrder[]>(this.apiUrl);
+  list(query: PageQuery = {}): Observable<ErpPage<ErpOrder>> {
+    let params = new HttpParams();
+    if (query.limit != null) params = params.set('limit', query.limit);
+    if (query.offset != null) params = params.set('offset', query.offset);
+    return this.http
+      .get<ErpOrder[] | ErpPage<ErpOrder>>(this.apiUrl, { params })
+      .pipe(map((res) => normalizePage(res)));
   }
 
   get(id: number): Observable<ErpOrder> {

@@ -1,8 +1,10 @@
 import { Injectable, inject } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
-import { Observable } from 'rxjs';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Observable, map } from 'rxjs';
 import { environment } from '../../../environments/environment';
-import { ErpJobRun } from '../../domain/models/erp.model';
+import { ErpJobRun, ErpPage } from '../../domain/models/erp.model';
+import { normalizePage } from '../http/erp-pagination';
+import { PageQuery } from './erp-orders.service';
 
 export interface AuditRow {
   id: number;
@@ -30,7 +32,12 @@ export class ErpAdminService {
     return this.http.get<ErpJobRun[]>(`${this.base}/reset/job-runs`);
   }
 
-  audit(): Observable<AuditRow[]> {
-    return this.http.get<AuditRow[]>(`${this.base}/audit`);
+  audit(query: PageQuery = {}): Observable<ErpPage<AuditRow>> {
+    let params = new HttpParams();
+    if (query.limit != null) params = params.set('limit', query.limit);
+    if (query.offset != null) params = params.set('offset', query.offset);
+    return this.http
+      .get<AuditRow[] | ErpPage<AuditRow>>(`${this.base}/audit`, { params })
+      .pipe(map((res) => normalizePage(res)));
   }
 }

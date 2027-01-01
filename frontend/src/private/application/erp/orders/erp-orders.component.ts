@@ -1,12 +1,22 @@
-import { Component, inject, signal, OnInit } from '@angular/core';
+import { Component, inject, signal, OnInit, OnDestroy } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpErrorResponse } from '@angular/common/http';
+import { ActivatedRoute, Router } from '@angular/router';
+import { Subscription } from 'rxjs';
 import { ErpOrdersService } from '../../../infrastructure/services/erp-orders.service';
 import { ErpProductsService } from '../../../infrastructure/services/erp-products.service';
 import { ErpAuthService } from '../../../infrastructure/services/erp-auth.service';
+import {
+  pageQueryParam,
+  parsePageParam,
+} from '../../../infrastructure/http/erp-pagination';
 import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
 import { IconComponent } from '../../../../shared/components/icon/icon.component';
+import { ErpPaginatorComponent } from '../ui/erp-paginator.component';
+import { ErpDialogComponent } from '../ui/erp-dialog.component';
+import { ErpFieldComponent } from '../ui/erp-field.component';
+import { ErpAlertComponent } from '../ui/erp-alert.component';
 import { ErpOrder, ErpProduct } from '../../../domain/models/erp.model';
 
 interface DraftLine {
@@ -14,10 +24,24 @@ interface DraftLine {
   qty: number;
 }
 
+interface DraftLineErrors {
+  productId?: string;
+  qty?: string;
+}
+
 @Component({
   selector: 'app-erp-orders',
   standalone: true,
-  imports: [CommonModule, FormsModule, CentsPipe, IconComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    CentsPipe,
+    IconComponent,
+    ErpPaginatorComponent,
+    ErpDialogComponent,
+    ErpFieldComponent,
+    ErpAlertComponent,
+  ],
   template: `
     <div class="space-y-5">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -34,7 +58,7 @@ interface DraftLine {
       </div>
 
       @if (error()) {
-        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
+        <div role="alert" aria-live="assertive" class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
           <span class="flex items-center gap-2"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</span>
           <button type="button" (click)="load()" class="inline-flex items-center gap-1 text-xs font-semibold underline shrink-0">
             <app-icon name="refresh" [size]="14" /> Retry
@@ -97,152 +121,207 @@ interface DraftLine {
           </tbody>
         </table>
       </div>
+
+      <erp-paginator
+        [page]="page()"
+        [total]="total()"
+        [pageSize]="pageSize()"
+        [disabled]="loading()"
+        (pageChange)="goToPage($event)"
+      />
     </div>
 
-    <!-- Modal nuevo pedido -->
-    @if (createOpen()) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-        <div class="w-full max-w-2xl rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl max-h-[90vh] overflow-y-auto">
-          <h2 class="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-white mb-4">
-            <app-icon name="shopping-cart" [size]="18" />
-            New order
-          </h2>
-          <form (ngSubmit)="create()" class="space-y-4">
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Customer name</label>
-              <input name="customerName" [(ngModel)]="customerName" required class="input-field" placeholder="Customer name" />
-            </div>
+    <!-- Diálogo nuevo pedido -->
+    <erp-dialog
+      [open]="createOpen()"
+      title="New order"
+      titleId="order-create-title"
+      size="xl"
+      (closed)="closeCreate()"
+    >
+      <form id="order-create-form" (ngSubmit)="create()" class="space-y-4" novalidate>
+        @if (createError()) {
+          <erp-alert tone="danger" title="No se pudo crear el pedido">{{ createError() }}</erp-alert>
+        }
+        <erp-field #customerField inputId="order-customer" label="Customer name" [required]="true" [error]="customerError()">
+          <input
+            id="order-customer"
+            name="customerName"
+            [(ngModel)]="customerName"
+            required
+            class="input-field"
+            placeholder="Customer name"
+            [attr.aria-describedby]="customerField.describedBy()"
+            [attr.aria-invalid]="customerField.error() ? 'true' : null"
+          />
+        </erp-field>
 
-            <div class="space-y-2">
-              <div class="flex items-center justify-between">
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Lines</label>
-                @if (!productsLoading()) {
-                  <button type="button" (click)="addLine()" class="inline-flex items-center gap-1 text-xs font-medium text-primary dark:text-accent hover:underline">
-                    <app-icon name="plus" [size]="14" />
-                    Add line
-                  </button>
-                }
-              </div>
-              @if (productsLoading()) {
-                <div class="space-y-2" role="status" aria-busy="true" aria-label="Loading products">
-                  <div class="skeleton h-10 w-full"></div>
-                  <div class="skeleton h-10 w-full"></div>
-                </div>
-              } @else if (productsError()) {
-                <p class="text-sm text-red-600 dark:text-red-400">Unable to load products.</p>
-       } @else {
-                @for (line of lines(); track $index) {
-                  <div class="flex gap-2 items-center">
-                    <select
-               [ngModel]="line.productId"
-               (ngModelChange)="updateLine($index, 'productId', $event)"
-               name="product-{{ $index }}"
-                      class="input-field flex-1"
-                    >
-               <option [ngValue]="null">Select product…</option>
-               @for (p of products(); track p.id) {
-          <option [ngValue]="p.id">{{ p.sku }} — {{ p.name }} ({{ p.priceCents | cents }}, stock {{ p.stock }})</option>
-               }
-                    </select>
-                    <input
-               type="number"
-               min="1"
-                      [ngModel]="line.qty"
-               (ngModelChange)="updateLine($index, 'qty', $event)"
-               name="qty-{{ $index }}"
-               class="input-field w-24"
-                    />
-                    <button type="button" (click)="removeLine($index)"
-                            class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
-                            [attr.aria-label]="'Remove line ' + ($index + 1)">
-                      <app-icon name="x" [size]="16" />
-                    </button>
-                  </div>
-                }
-                <p class="text-right text-sm text-gray-600 dark:text-gray-300">
-                  Estimated total: <span class="font-semibold">{{ estimateTotal() | cents }}</span>
-                </p>
-              }
+        <fieldset class="space-y-2">
+          <legend class="flex w-full items-center justify-between gap-2">
+            <span class="text-sm font-medium text-erp-text">Lines</span>
+            @if (!productsLoading()) {
+              <button
+                type="button"
+                (click)="addLine()"
+                class="inline-flex items-center gap-1 text-xs font-medium text-erp-action hover:underline"
+              >
+                <app-icon name="plus" [size]="14" />
+                Add line
+              </button>
+            }
+          </legend>
+          @if (productsLoading()) {
+            <div class="space-y-2" role="status" aria-busy="true" aria-label="Loading products">
+              <div class="skeleton h-10 w-full"></div>
+              <div class="skeleton h-10 w-full"></div>
             </div>
-
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" (click)="createOpen.set(false)" class="btn-outline">Cancel</button>
-              <button type="submit" class="btn-primary">Create order</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    }
-
-    <!-- Modal detalle -->
-    @if (detail()) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-        <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl">
-          <div class="flex items-center justify-between mb-3">
-            <h2 class="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-white">
-              <app-icon name="shopping-cart" [size]="18" />
-              Order #{{ detail()!.id }}
-            </h2>
-            <button type="button" (click)="detail.set(null)"
-                    class="inline-flex h-11 w-11 -mr-2 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-darkbg-surface dark:hover:text-gray-200"
-                    aria-label="Close order detail">
-              <app-icon name="x" [size]="18" />
-            </button>
-          </div>
-          <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">{{ detail()!.customerName }}</p>
-          @if (detailLoading()) {
-            <div class="space-y-3 mb-3" role="status" aria-busy="true" aria-label="Loading order details">
-              @for (i of [1, 2, 3]; track i) {
-                <div class="flex items-center justify-between gap-3">
-           <div class="skeleton h-3.5 w-1/2"></div>
-           <div class="skeleton h-3.5 w-16"></div>
-                </div>
-              }
-            </div>
-          } @else if (detailError()) {
-            <p class="text-sm text-red-600 dark:text-red-400 mb-3">{{ detailError() }}</p>
+          } @else if (productsError()) {
+            <erp-alert tone="danger" title="Error">Unable to load products.</erp-alert>
           } @else {
-            <ul class="divide-y divide-gray-100 dark:divide-gray-800 mb-3">
-              @for (it of detail()!.items ?? []; track it.id) {
-                <li class="py-2 flex items-center justify-between text-sm">
-           <span class="text-gray-700 dark:text-gray-200">{{ it.productName ?? it.productSku ?? 'Product #' + it.productId }} × {{ it.qty }}</span>
-           <span class="font-mono">{{ it.lineTotalCents | cents }}</span>
-                </li>
-              }
-            </ul>
+            @for (line of lines(); track $index) {
+              <div class="flex flex-wrap sm:flex-nowrap gap-2 items-start">
+                <div class="min-w-0 flex-1">
+                  <erp-field
+                    #lineProductField
+                    [inputId]="'order-product-' + $index"
+                    [label]="'Product ' + ($index + 1)"
+                    [required]="true"
+                    [error]="lineErrors()[$index]?.productId ?? ''"
+                  >
+                    <select
+                      [id]="'order-product-' + $index"
+                      [ngModel]="line.productId"
+                      (ngModelChange)="updateLine($index, 'productId', $event)"
+                      [name]="'product-' + $index"
+                      class="input-field w-full"
+                      [attr.aria-describedby]="lineProductField.describedBy()"
+                      [attr.aria-invalid]="lineProductField.error() ? 'true' : null"
+                    >
+                      <option [ngValue]="null">Select product…</option>
+                      @for (p of products(); track p.id) {
+                        <option [ngValue]="p.id">{{ p.sku }} — {{ p.name }} ({{ p.priceCents | cents }}, stock {{ p.stock }})</option>
+                      }
+                    </select>
+                  </erp-field>
+                </div>
+                <div class="w-24 shrink-0">
+                  <erp-field
+                    #lineQtyField
+                    [inputId]="'order-qty-' + $index"
+                    label="Qty"
+                    [required]="true"
+                    [error]="lineErrors()[$index]?.qty ?? ''"
+                  >
+                    <input
+                      [id]="'order-qty-' + $index"
+                      type="number"
+                      min="1"
+                      [ngModel]="line.qty"
+                      (ngModelChange)="updateLine($index, 'qty', $event)"
+                      [name]="'qty-' + $index"
+                      class="input-field w-full"
+                      [attr.aria-describedby]="lineQtyField.describedBy()"
+                      [attr.aria-invalid]="lineQtyField.error() ? 'true' : null"
+                    />
+                  </erp-field>
+                </div>
+                <button
+                  type="button"
+                  (click)="removeLine($index)"
+                  class="mt-6 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-erp-control text-erp-danger hover:bg-erp-danger/10"
+                  [attr.aria-label]="'Remove line ' + ($index + 1)"
+                >
+                  <app-icon name="x" [size]="16" />
+                </button>
+              </div>
+            }
+            <p class="text-right text-sm text-erp-text-muted">
+              Estimated total: <span class="font-semibold text-erp-text">{{ estimateTotal() | cents }}</span>
+            </p>
           }
-          <div class="flex justify-end">
-            <button type="button" (click)="detail.set(null)" class="btn-outline">Close</button>
-          </div>
-        </div>
+        </fieldset>
+      </form>
+      <div erp-dialog-footer class="flex justify-end gap-2">
+        <button type="button" (click)="closeCreate()" class="btn-outline">Cancel</button>
+        <button type="submit" form="order-create-form" class="btn-primary">Create order</button>
       </div>
-    }
+    </erp-dialog>
+
+    <!-- Diálogo detalle -->
+    <erp-dialog
+      [open]="detail() !== null"
+      [title]="'Order #' + (detail()?.id ?? '')"
+      titleId="order-detail-title"
+      size="lg"
+      (closed)="closeDetail()"
+    >
+      @if (detail(); as order) {
+        <p class="text-sm text-erp-text-muted mb-3">{{ order.customerName }}</p>
+        @if (detailLoading()) {
+          <div class="space-y-3 mb-3" role="status" aria-busy="true" aria-label="Loading order details">
+            @for (i of [1, 2, 3]; track i) {
+              <div class="flex items-center justify-between gap-3">
+                <div class="skeleton h-3.5 w-1/2"></div>
+                <div class="skeleton h-3.5 w-16"></div>
+              </div>
+            }
+          </div>
+        } @else if (detailError()) {
+          <erp-alert tone="danger" title="Error">{{ detailError() }}</erp-alert>
+        } @else {
+          <ul class="divide-y divide-erp-line mb-3">
+            @for (it of order.items ?? []; track it.id) {
+              <li class="py-2 flex items-center justify-between gap-3 text-sm">
+                <span class="text-erp-text">{{ it.productName ?? it.productSku ?? 'Product #' + it.productId }} × {{ it.qty }}</span>
+                <span class="font-mono tabular-nums">{{ it.lineTotalCents | cents }}</span>
+              </li>
+            }
+          </ul>
+        }
+      }
+      <div erp-dialog-footer>
+        <button type="button" (click)="closeDetail()" class="btn-outline">Close</button>
+      </div>
+    </erp-dialog>
   `,
 })
-export class ErpOrdersComponent implements OnInit {
+export class ErpOrdersComponent implements OnInit, OnDestroy {
   auth = inject(ErpAuthService);
   private ordersSvc = inject(ErpOrdersService);
   private productsSvc = inject(ErpProductsService);
+  private route = inject(ActivatedRoute);
+  private router = inject(Router);
+  private pageSub?: Subscription;
 
   readonly loading = signal(true);
   readonly orders = signal<ErpOrder[]>([]);
+  readonly page = signal(0);
+  readonly pageSize = signal(50);
+  readonly total = signal(0);
   readonly products = signal<ErpProduct[]>([]);
   readonly productsLoading = signal(true);
   readonly productsError = signal(false);
   readonly error = signal<string | null>(null);
 
   readonly createOpen = signal(false);
+  readonly createError = signal<string | null>(null);
+  readonly customerError = signal('');
+  readonly lineErrors = signal<Record<number, DraftLineErrors>>({});
   /** UUID de idempotencia: se crea al abrir el formulario y se reutiliza en los reintentos (F0-04). */
   private createIdempotencyKey: string | null = null;
   readonly detail = signal<ErpOrder | null>(null);
   readonly detailLoading = signal(false);
   readonly detailError = signal<string | null>(null);
+  private detailSeq = 0;
 
   customerName = '';
   readonly lines = signal<DraftLine[]>([{ productId: null, qty: 1 }]);
 
   ngOnInit(): void {
-    this.load();
+    this.pageSub = this.route.queryParamMap.subscribe((params) => {
+      this.page.set(parsePageParam(params.get('page')));
+      this.load();
+    });
     this.productsLoading.set(true);
     this.productsError.set(false);
     this.productsSvc.list({ limit: 200 }).subscribe({
@@ -258,18 +337,35 @@ export class ErpOrdersComponent implements OnInit {
     });
   }
 
+  ngOnDestroy(): void {
+    this.pageSub?.unsubscribe();
+  }
+
   load(): void {
     this.loading.set(true);
     this.error.set(null);
-    this.ordersSvc.list().subscribe({
-      next: (list) => {
-        this.orders.set(list);
-        this.loading.set(false);
-      },
-      error: () => {
-        this.loading.set(false);
-        this.error.set('Unable to load orders.');
-      },
+    this.ordersSvc
+      .list({ limit: this.pageSize(), offset: this.page() * this.pageSize() })
+      .subscribe({
+        next: (page) => {
+          this.orders.set(page.items);
+          this.total.set(page.total);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loading.set(false);
+          this.error.set('Unable to load orders.');
+        },
+      });
+  }
+
+  goToPage(next: number): void {
+    const totalPages = Math.max(1, Math.ceil(this.total() / this.pageSize()));
+    if (next < 0 || next >= totalPages || next === this.page()) return;
+    this.router.navigate([], {
+      relativeTo: this.route,
+      queryParams: { page: pageQueryParam(next) },
+      queryParamsHandling: 'merge',
     });
   }
 
@@ -277,8 +373,18 @@ export class ErpOrdersComponent implements OnInit {
     this.customerName = '';
     this.lines.set([{ productId: null, qty: 1 }]);
     this.error.set(null);
+    this.createError.set(null);
+    this.customerError.set('');
+    this.lineErrors.set({});
     this.createIdempotencyKey = this.newUuid();
     this.createOpen.set(true);
+  }
+
+  closeCreate(): void {
+    this.createOpen.set(false);
+    this.createError.set(null);
+    this.customerError.set('');
+    this.lineErrors.set({});
   }
 
   private newUuid(): string {
@@ -314,12 +420,33 @@ export class ErpOrdersComponent implements OnInit {
 
   create(): void {
     this.error.set(null);
-    const validLines = this.lines()
+    this.createError.set(null);
+
+    const lines = this.lines();
+    const customerError = this.customerName.trim() ? '' : 'Customer name is required.';
+    const errors: Record<number, DraftLineErrors> = {};
+    lines.forEach((line, index) => {
+      const lineError: DraftLineErrors = {};
+      if (line.productId === null) {
+        lineError.productId = 'Select a product.';
+      }
+      const qty = Number(line.qty);
+      if (!Number.isInteger(qty) || qty < 1) {
+        lineError.qty = 'Quantity must be a positive integer.';
+      }
+      if (Object.keys(lineError).length > 0) errors[index] = lineError;
+    });
+    this.customerError.set(customerError);
+    this.lineErrors.set(errors);
+
+    const validLines = lines
       .filter((l) => l.productId !== null && Number(l.qty) > 0)
       .map((l) => ({ productId: Number(l.productId), qty: Number(l.qty) }));
 
-    if (!this.customerName.trim() || validLines.length === 0) {
-      this.error.set('Customer name and at least one line are required.');
+    if (validLines.length === 0) {
+      this.createError.set('Add at least one product line with quantity 1 or more.');
+    }
+    if (customerError || Object.keys(errors).length > 0 || validLines.length === 0) {
       return;
     }
 
@@ -341,15 +468,15 @@ export class ErpOrdersComponent implements OnInit {
       },
       error: (err: HttpErrorResponse) => {
         if (err.status === 409) {
-          this.error.set(err.error?.message ?? 'Insufficient stock for one of the products.');
+          this.createError.set(err.error?.message ?? 'Insufficient stock for one of the products.');
         } else if (err.status === 404) {
-          this.error.set(err.error?.message ?? 'Product not found.');
+          this.createError.set(err.error?.message ?? 'Product not found.');
         } else if (err.status === 422) {
           // Misma clave con otro cuerpo: se genera una clave nueva para permitir corregir y reintentar.
           this.createIdempotencyKey = this.newUuid();
-          this.error.set(err.error?.message ?? 'This order request conflicts with a previous attempt. Please review and submit again.');
+          this.createError.set(err.error?.message ?? 'This order request conflicts with a previous attempt. Please review and submit again.');
         } else {
-          this.error.set(err.error?.message ?? 'Unable to create order.');
+          this.createError.set(err.error?.message ?? 'Unable to create order.');
         }
       },
     });
@@ -366,19 +493,29 @@ export class ErpOrdersComponent implements OnInit {
   }
 
   openDetail(o: ErpOrder): void {
+    const seq = ++this.detailSeq;
     this.detail.set(o);
     this.detailLoading.set(true);
     this.detailError.set(null);
     this.ordersSvc.get(o.id).subscribe({
       next: (full) => {
+        if (seq !== this.detailSeq) return;
         this.detail.set(full);
         this.detailLoading.set(false);
       },
       error: () => {
+        if (seq !== this.detailSeq) return;
         this.detailLoading.set(false);
         this.detailError.set('Unable to load order details.');
       },
     });
+  }
+
+  closeDetail(): void {
+    this.detailSeq++;
+    this.detail.set(null);
+    this.detailLoading.set(false);
+    this.detailError.set(null);
   }
 
   statusClass(status: string): string {

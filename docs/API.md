@@ -374,6 +374,29 @@ Acciones registradas: `LOGIN`, `PRODUCT_CREATE`, `PRODUCT_UPDATE`, `STOCK_ADJUST
 
 ---
 
+## Reportes (`/api/erp/reports`) — admin y seller
+
+### `GET /api/erp/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Resumen de negocio calculado en SQL (sin cargar listas completas). Fechas inclusivas en zona horaria `Europe/Madrid`; por defecto últimos 30 días terminando hoy; máximo 90 días; `from > to` o fechas inválidas → `400`.
+
+```json
+{
+  "orders": { "total": 42, "byStatus": { "PENDING": 5, "PAID": 30, "SHIPPED": 7 } },
+  "lowStockCount": 3,
+  "topProducts": [{ "productId": 1, "name": "Laptop", "qty": 9 }],
+  "sales": { "netCents": 1250000, "averageCents": 29762 },
+  "daily": [{ "date": "2026-12-01", "netCents": 40000 }]
+}
+```
+
+- `orders`: pedidos creados en el rango (fechas Madrid convertidas a UTC), agrupados por estado.
+- `sales` / `daily`: **solo admin** (se omiten por completo para `seller`). Ventas = suma de `subtotal_cents` de facturas emitidas en el rango (`issued_at`), excluidos pedidos `REFUNDED`. `averageCents = round(netCents / nº facturas)`.
+- `topProducts`: 5 productos con más unidades vendidas en facturas del rango (excluye `REFUNDED`), sin importes.
+- `lowStockCount`: productos no archivados con `stock <= min_stock`.
+
+---
+
 ## Reset de demo (`/api/erp/reset`) — solo admin
 
 | Método | Ruta | Rol | Descripción |

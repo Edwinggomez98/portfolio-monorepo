@@ -8,11 +8,36 @@ import { ErpProductsService } from '../../../infrastructure/services/erp-product
 import { CentsPipe } from '../../../../shared/pipes/currency-cents.pipe';
 import { IconComponent } from '../../../../shared/components/icon/icon.component';
 import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
+import { ErpDialogComponent } from '../ui/erp-dialog.component';
+import { ErpFieldComponent } from '../ui/erp-field.component';
+import { ErpAlertComponent } from '../ui/erp-alert.component';
+
+interface ProductFormErrors {
+  sku?: string;
+  name?: string;
+  priceCents?: string;
+  stock?: string;
+  minStock?: string;
+}
+
+interface AdjustFormErrors {
+  qty?: string;
+  reason?: string;
+}
 
 @Component({
   selector: 'app-erp-products',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, CentsPipe, IconComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    RouterLink,
+    CentsPipe,
+    IconComponent,
+    ErpDialogComponent,
+    ErpFieldComponent,
+    ErpAlertComponent,
+  ],
   template: `
     <div class="space-y-5">
       <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
@@ -37,7 +62,7 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
       </div>
 
       @if (error()) {
-        <div class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
+        <div role="alert" aria-live="assertive" class="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-700 dark:text-red-400 flex items-center justify-between gap-3">
           <span class="flex items-center gap-2"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</span>
           <button type="button" (click)="load()" class="inline-flex items-center gap-1 text-xs font-semibold underline shrink-0">
             <app-icon name="refresh" [size]="14" /> Retry
@@ -46,7 +71,7 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
       }
 
       @if (success()) {
-        <div class="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 px-4 py-3 text-sm text-green-700 dark:text-green-400 flex items-center gap-2">
+        <div role="status" aria-live="polite" class="rounded-lg border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-900/20 px-4 py-3 text-sm text-green-700 dark:text-green-400 flex items-center gap-2">
           <app-icon name="check-circle" [size]="16" />
           <span>{{ success() }}</span>
         </div>
@@ -167,184 +192,245 @@ import { ErpProduct, InventoryMove } from '../../../domain/models/erp.model';
       }
     </div>
 
-    <!-- Modal crear/editar -->
-    @if (formOpen()) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-        <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl">
-          <h2 class="text-lg font-bold text-gray-900 dark:text-white mb-4">
-            {{ editing() ? 'Edit product' : 'New product' }}
-          </h2>
-          <form (ngSubmit)="save()" class="space-y-3">
-            @if (!editing()) {
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">SKU</label>
-                <input name="sku" [(ngModel)]="form.sku" required class="input-field" placeholder="SKU-0001" />
-              </div>
-            }
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Name</label>
-              <input name="name" [(ngModel)]="form.name" required class="input-field" />
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Description</label>
-              <input name="description" [(ngModel)]="form.description" class="input-field" />
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Price (cents)</label>
-                <input type="number" name="priceCents" [(ngModel)]="form.priceCents" min="0" required class="input-field" />
-                <p class="mt-1 text-xs text-gray-400">≈ {{ form.priceCents | cents }}</p>
-              </div>
-              @if (!editing()) {
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Initial stock</label>
-                  <input type="number" name="stock" [(ngModel)]="form.stock" min="0" required class="input-field" />
-                </div>
-              } @else {
-                <div>
-                  <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Min stock</label>
-                  <input type="number" name="minStock" [(ngModel)]="form.minStock" min="0" class="input-field" />
-                </div>
-              }
-            </div>
-            @if (!editing()) {
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Min stock</label>
-                <input type="number" name="minStock" [(ngModel)]="form.minStock" min="0" class="input-field" />
-              </div>
-            }
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" (click)="formOpen.set(false)" class="btn-outline">Cancel</button>
-              <button type="submit" class="btn-primary">Save</button>
-            </div>
-          </form>
-        </div>
-      </div>
-    }
-
-    <!-- Modal ajuste manual de stock -->
-    @if (adjusting(); as product) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-        <div class="w-full max-w-md rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl">
-          <div class="flex items-start justify-between gap-3 mb-4">
-            <div>
-              <h2 class="text-lg font-bold text-gray-900 dark:text-white">Adjust stock</h2>
-              <p class="text-xs text-gray-500 dark:text-gray-400">{{ product.sku }} · {{ product.name }}</p>
-            </div>
-            <span class="font-mono text-sm px-2.5 py-1 rounded-lg bg-gray-100 dark:bg-darkbg-surface text-gray-700 dark:text-gray-200">
-              Stock: {{ product.stock }}
-            </span>
-          </div>
-
-          @if (adjustError()) {
-            <p class="mb-3 text-sm text-red-600 dark:text-red-400" role="alert">{{ adjustError() }}</p>
-          }
-
-          <form (ngSubmit)="adjustStock()" class="space-y-3">
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Movement</label>
-                <select name="type" [(ngModel)]="adjustForm.type" class="input-field">
-                  <option value="IN">IN — add stock</option>
-                  <option value="OUT">OUT — remove stock</option>
-                </select>
-              </div>
-              <div>
-                <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Quantity</label>
-                <input
-                  type="number"
-                  name="qty"
-                  [(ngModel)]="adjustForm.qty"
-                  min="1"
-                  required
-                  class="input-field"
-                />
-              </div>
-            </div>
-            <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Reason</label>
+    <!-- Diálogo crear/editar -->
+    <erp-dialog
+      [open]="formOpen()"
+      [title]="editing() ? 'Edit product' : 'New product'"
+      titleId="product-form-title"
+      size="lg"
+      (closed)="closeForm()"
+    >
+      <form id="product-form" (ngSubmit)="save()" class="space-y-3" novalidate>
+        @if (formError()) {
+          <erp-alert tone="danger" title="No se pudo guardar">{{ formError() }}</erp-alert>
+        }
+        @if (!editing()) {
+          <erp-field #skuField inputId="product-sku" label="SKU" [required]="true" [error]="formErrors().sku ?? ''">
+            <input
+              id="product-sku"
+              name="sku"
+              [(ngModel)]="form.sku"
+              required
+              class="input-field"
+              placeholder="SKU-0001"
+              [attr.aria-describedby]="skuField.describedBy()"
+              [attr.aria-invalid]="skuField.error() ? 'true' : null"
+            />
+          </erp-field>
+        }
+        <erp-field #nameField inputId="product-name" label="Name" [required]="true" [error]="formErrors().name ?? ''">
+          <input
+            id="product-name"
+            name="name"
+            [(ngModel)]="form.name"
+            required
+            class="input-field"
+            [attr.aria-describedby]="nameField.describedBy()"
+            [attr.aria-invalid]="nameField.error() ? 'true' : null"
+          />
+        </erp-field>
+        <erp-field inputId="product-description" label="Description">
+          <input id="product-description" name="description" [(ngModel)]="form.description" class="input-field" />
+        </erp-field>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <erp-field
+            #priceField
+            inputId="product-price"
+            label="Price (cents)"
+            [required]="true"
+            [hint]="'≈ ' + (form.priceCents | cents)"
+            [error]="formErrors().priceCents ?? ''"
+          >
+            <input
+              id="product-price"
+              type="number"
+              name="priceCents"
+              [(ngModel)]="form.priceCents"
+              min="0"
+              required
+              class="input-field"
+              [attr.aria-describedby]="priceField.describedBy()"
+              [attr.aria-invalid]="priceField.error() ? 'true' : null"
+            />
+          </erp-field>
+          @if (!editing()) {
+            <erp-field #stockField inputId="product-stock" label="Initial stock" [required]="true" [error]="formErrors().stock ?? ''">
               <input
-                name="reason"
-                [(ngModel)]="adjustForm.reason"
-                maxlength="120"
+                id="product-stock"
+                type="number"
+                name="stock"
+                [(ngModel)]="form.stock"
+                min="0"
                 required
-                placeholder="e.g. Supplier restock, damaged unit…"
                 class="input-field"
+                [attr.aria-describedby]="stockField.describedBy()"
+                [attr.aria-invalid]="stockField.error() ? 'true' : null"
               />
-            </div>
-            <p class="text-xs text-gray-500 dark:text-gray-400">
-              Each adjustment is recorded as an immutable inventory move and audited.
-            </p>
-            <div class="flex justify-end gap-2 pt-2">
-              <button type="button" (click)="adjusting.set(null)" class="btn-outline" [disabled]="saving()">Cancel</button>
-              <button type="submit" class="btn-primary" [disabled]="saving()">
-                {{ saving() ? 'Saving…' : 'Apply adjustment' }}
-              </button>
-            </div>
-          </form>
-        </div>
-      </div>
-    }
-
-    <!-- Modal movimientos -->
-    @if (movesOpen()) {
-      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4">
-        <div class="w-full max-w-lg rounded-2xl bg-white dark:bg-darkbg-card p-6 shadow-xl">
-          <div class="flex items-center justify-between mb-4">
-            <h2 class="flex items-center gap-2 text-lg font-bold text-gray-900 dark:text-white">
-              <app-icon name="history" [size]="18" />
-              Inventory moves
-            </h2>
-            <button type="button" (click)="movesOpen.set(false)"
-                    class="inline-flex h-11 w-11 -mr-2 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-400 dark:hover:bg-darkbg-surface dark:hover:text-gray-200"
-                    aria-label="Close inventory moves">
-              <app-icon name="x" [size]="18" />
-            </button>
-          </div>
-          @if (movesLoading()) {
-            <div class="space-y-3 py-2" role="status" aria-busy="true" aria-label="Loading inventory moves">
-              @for (i of [1, 2, 3, 4]; track i) {
-                <div class="flex items-start justify-between gap-3">
-           <div class="space-y-1.5">
-             <div class="skeleton h-3.5 w-40"></div>
-             <div class="skeleton h-2.5 w-28"></div>
-                  </div>
-           <div class="skeleton h-4 w-14"></div>
-                </div>
-              }
-            </div>
-          } @else if (movesError()) {
-            <p class="text-sm text-red-600 dark:text-red-400">{{ movesError() }}</p>
-          } @else if (moves().length === 0) {
-            <p class="text-sm text-gray-500 dark:text-gray-400">No moves recorded.</p>
+            </erp-field>
           } @else {
-            <ul class="divide-y divide-gray-100 dark:divide-gray-800 max-h-80 overflow-y-auto">
-              @for (m of moves(); track m.id) {
-                <li class="py-2.5 flex items-start justify-between gap-3 text-sm">
-                  <div class="min-w-0">
-                    <p class="text-gray-700 dark:text-gray-200 truncate">{{ m.reason }}</p>
-                    <p class="text-[11px] text-gray-400 dark:text-gray-500">
-                      {{ m.createdAt | date: 'short' }}
-                      @if (m.refOrderId) { · Order #{{ m.refOrderId }} }
-                      · User #{{ m.createdBy }}
-                    </p>
-                  </div>
-                  <span
-                    class="font-mono text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
-                    [ngClass]="{
-                      'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400': m.type === 'IN',
-                      'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': m.type === 'OUT'
-                    }"
-                  >
-                    {{ m.type }} {{ m.qty }}
-                  </span>
-                </li>
-              }
-            </ul>
+            <erp-field #minFieldEdit inputId="product-min-stock" label="Min stock" [error]="formErrors().minStock ?? ''">
+              <input
+                id="product-min-stock"
+                type="number"
+                name="minStock"
+                [(ngModel)]="form.minStock"
+                min="0"
+                class="input-field"
+                [attr.aria-describedby]="minFieldEdit.describedBy()"
+                [attr.aria-invalid]="minFieldEdit.error() ? 'true' : null"
+              />
+            </erp-field>
           }
         </div>
+        @if (!editing()) {
+          <erp-field #minField inputId="product-min-stock-new" label="Min stock" [error]="formErrors().minStock ?? ''">
+            <input
+              id="product-min-stock-new"
+              type="number"
+              name="minStock"
+              [(ngModel)]="form.minStock"
+              min="0"
+              class="input-field"
+              [attr.aria-describedby]="minField.describedBy()"
+              [attr.aria-invalid]="minField.error() ? 'true' : null"
+            />
+          </erp-field>
+        }
+      </form>
+      <div erp-dialog-footer class="flex justify-end gap-2">
+        <button type="button" (click)="closeForm()" class="btn-outline">Cancel</button>
+        <button type="submit" form="product-form" class="btn-primary">Save</button>
       </div>
-    }
+    </erp-dialog>
+
+    <!-- Diálogo ajuste manual de stock -->
+    <erp-dialog [open]="adjusting() !== null" title="Adjust stock" titleId="adjust-stock-title" size="md" (closed)="closeAdjust()">
+      @if (adjusting(); as product) {
+        <p class="mb-3 flex items-center justify-between gap-3 text-xs text-erp-text-muted">
+          <span>{{ product.sku }} · {{ product.name }}</span>
+          <span class="font-mono text-sm px-2.5 py-1 rounded-erp-control bg-erp-surface-muted text-erp-text">
+            Stock: {{ product.stock }}
+          </span>
+        </p>
+        <form id="adjust-form" (ngSubmit)="adjustStock()" class="space-y-3" novalidate>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <erp-field inputId="adjust-type" label="Movement">
+              <select id="adjust-type" name="type" [(ngModel)]="adjustForm.type" class="input-field">
+                <option value="IN">IN — add stock</option>
+                <option value="OUT">OUT — remove stock</option>
+              </select>
+            </erp-field>
+            <erp-field #qtyField inputId="adjust-qty" label="Quantity" [required]="true" [error]="adjustErrors().qty ?? ''">
+              <input
+                id="adjust-qty"
+                type="number"
+                name="qty"
+                [(ngModel)]="adjustForm.qty"
+                min="1"
+                required
+                class="input-field"
+                [attr.aria-describedby]="qtyField.describedBy()"
+                [attr.aria-invalid]="qtyField.error() ? 'true' : null"
+              />
+            </erp-field>
+          </div>
+          <erp-field #reasonField inputId="adjust-reason" label="Reason" [required]="true" [error]="adjustErrors().reason ?? ''">
+            <input
+              id="adjust-reason"
+              name="reason"
+              [(ngModel)]="adjustForm.reason"
+              maxlength="120"
+              required
+              placeholder="e.g. Supplier restock, damaged unit…"
+              class="input-field"
+              [attr.aria-describedby]="reasonField.describedBy()"
+              [attr.aria-invalid]="reasonField.error() ? 'true' : null"
+            />
+          </erp-field>
+          <p class="text-xs text-erp-text-muted">
+            Each adjustment is recorded as an immutable inventory move and audited.
+          </p>
+        </form>
+      }
+      <div erp-dialog-footer class="flex justify-end gap-2">
+        <button type="button" (click)="closeAdjust()" class="btn-outline" [disabled]="saving()">Cancel</button>
+        <button type="submit" form="adjust-form" class="btn-primary" [disabled]="saving() || !adjusting()">
+          {{ saving() ? 'Saving…' : 'Apply adjustment' }}
+        </button>
+      </div>
+    </erp-dialog>
+
+    <!-- Diálogo movimientos -->
+    <erp-dialog [open]="movesOpen()" title="Inventory moves" titleId="moves-title" size="lg" (closed)="movesOpen.set(false)">
+      @if (movesLoading()) {
+        <div class="space-y-3 py-2" role="status" aria-busy="true" aria-label="Loading inventory moves">
+          @for (i of [1, 2, 3, 4]; track i) {
+            <div class="flex items-start justify-between gap-3">
+              <div class="space-y-1.5">
+                <div class="skeleton h-3.5 w-40"></div>
+                <div class="skeleton h-2.5 w-28"></div>
+              </div>
+              <div class="skeleton h-4 w-14"></div>
+            </div>
+          }
+        </div>
+      } @else if (movesError()) {
+        <erp-alert tone="danger" title="Error">{{ movesError() }}</erp-alert>
+      } @else if (moves().length === 0) {
+        <p class="text-sm text-erp-text-muted">No moves recorded.</p>
+      } @else {
+        <ul class="divide-y divide-erp-line max-h-80 overflow-y-auto">
+          @for (m of moves(); track m.id) {
+            <li class="py-2.5 flex items-start justify-between gap-3 text-sm">
+              <div class="min-w-0">
+                <p class="text-erp-text truncate">{{ m.reason }}</p>
+                <p class="text-[11px] text-erp-text-muted">
+                  {{ m.createdAt | date: 'short' }}
+                  @if (m.refOrderId) { · Order #{{ m.refOrderId }} }
+                  · User #{{ m.createdBy }}
+                </p>
+              </div>
+              <span
+                class="font-mono text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap"
+                [ngClass]="{
+                  'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400': m.type === 'IN',
+                  'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400': m.type === 'OUT'
+                }"
+              >
+                {{ m.type }} {{ m.qty }}
+              </span>
+            </li>
+          }
+        </ul>
+      }
+      <div erp-dialog-footer>
+        <button type="button" (click)="movesOpen.set(false)" class="btn-outline">Close</button>
+      </div>
+    </erp-dialog>
+
+    <!-- Confirmación de archivado (sustituye a confirm()) -->
+    <erp-dialog
+      [open]="archiveTarget() !== null"
+      title="Archive product"
+      titleId="archive-product-title"
+      size="sm"
+      (closed)="closeArchive()"
+    >
+      @if (archiveTarget(); as p) {
+        @if (archiveError()) {
+          <erp-alert tone="danger" title="No se pudo archivar">{{ archiveError() }}</erp-alert>
+        }
+        <p class="text-sm text-erp-text">
+          Archive product <strong>“{{ p.name }}”</strong>? It will no longer be sellable.
+        </p>
+      }
+      <div erp-dialog-footer class="flex justify-end gap-2">
+        <button type="button" (click)="closeArchive()" class="btn-outline" [disabled]="archiving()">Cancel</button>
+        <button type="button" (click)="confirmArchive()" class="btn-primary" [disabled]="archiving()">
+          {{ archiving() ? 'Archiving…' : 'Archive' }}
+        </button>
+      </div>
+    </erp-dialog>
   `,
 })
 export class ErpProductsComponent implements OnInit {
@@ -358,6 +444,8 @@ export class ErpProductsComponent implements OnInit {
 
   readonly formOpen = signal(false);
   readonly editing = signal<ErpProduct | null>(null);
+  readonly formErrors = signal<ProductFormErrors>({});
+  readonly formError = signal<string | null>(null);
   readonly movesOpen = signal(false);
   readonly movesLoading = signal(false);
   readonly movesError = signal<string | null>(null);
@@ -365,8 +453,12 @@ export class ErpProductsComponent implements OnInit {
 
   readonly adjusting = signal<ErpProduct | null>(null);
   readonly saving = signal(false);
-  readonly adjustError = signal<string | null>(null);
+  readonly adjustErrors = signal<AdjustFormErrors>({});
   adjustForm: { type: 'IN' | 'OUT'; qty: number; reason: string } = this.emptyAdjustForm();
+
+  readonly archiveTarget = signal<ErpProduct | null>(null);
+  readonly archiveError = signal<string | null>(null);
+  readonly archiving = signal(false);
 
   form: { sku: string; name: string; description: string; priceCents: number; stock: number; minStock: number } = this.emptyForm();
 
@@ -419,6 +511,8 @@ export class ErpProductsComponent implements OnInit {
   openCreate(): void {
     this.error.set(null);
     this.success.set(null);
+    this.formErrors.set({});
+    this.formError.set(null);
     this.editing.set(null);
     this.form = this.emptyForm();
     this.formOpen.set(true);
@@ -427,6 +521,8 @@ export class ErpProductsComponent implements OnInit {
   openEdit(p: ErpProduct): void {
     this.error.set(null);
     this.success.set(null);
+    this.formErrors.set({});
+    this.formError.set(null);
     this.editing.set(p);
     this.form = {
       sku: p.sku,
@@ -439,10 +535,41 @@ export class ErpProductsComponent implements OnInit {
     this.formOpen.set(true);
   }
 
+  closeForm(): void {
+    this.formOpen.set(false);
+    this.formError.set(null);
+  }
+
   save(): void {
     this.error.set(null);
     this.success.set(null);
+    this.formError.set(null);
+
+    const errors: ProductFormErrors = {};
     const editing = this.editing();
+    if (!editing && !this.form.sku.trim()) {
+      errors.sku = 'SKU is required.';
+    }
+    if (!this.form.name.trim()) {
+      errors.name = 'Name is required.';
+    }
+    const priceCents = Number(this.form.priceCents);
+    if (!Number.isInteger(priceCents) || priceCents < 0) {
+      errors.priceCents = 'Price must be a non-negative integer (cents).';
+    }
+    if (!editing) {
+      const stock = Number(this.form.stock);
+      if (!Number.isInteger(stock) || stock < 0) {
+        errors.stock = 'Initial stock must be a non-negative integer.';
+      }
+    }
+    const minStock = Number(this.form.minStock);
+    if (!Number.isInteger(minStock) || minStock < 0) {
+      errors.minStock = 'Min stock must be a non-negative integer.';
+    }
+    this.formErrors.set(errors);
+    if (Object.keys(errors).length > 0) return;
+
     const request$ = editing
       ? this.productsSvc.update(editing.id, {
           name: this.form.name,
@@ -466,21 +593,39 @@ export class ErpProductsComponent implements OnInit {
         this.load();
       },
       error: (err: HttpErrorResponse) => {
-        this.error.set(err.error?.message ?? 'Unable to save product.');
+        this.formError.set(err.error?.message ?? 'Unable to save product.');
       },
     });
   }
 
   archive(p: ErpProduct): void {
-    if (!confirm(`Archive product "${p.name}"? It will no longer be sellable.`)) return;
+    this.archiveError.set(null);
+    this.archiveTarget.set(p);
+  }
+
+  closeArchive(): void {
+    this.archiveTarget.set(null);
+    this.archiveError.set(null);
+  }
+
+  confirmArchive(): void {
+    const p = this.archiveTarget();
+    if (!p || this.archiving()) return;
     this.error.set(null);
     this.success.set(null);
+    this.archiveError.set(null);
+    this.archiving.set(true);
     this.productsSvc.archive(p.id).subscribe({
       next: () => {
+        this.archiving.set(false);
+        this.archiveTarget.set(null);
         this.success.set(`Product "${p.name}" archived.`);
         this.load();
       },
-      error: (err: HttpErrorResponse) => this.error.set(err.error?.message ?? 'Unable to archive product.'),
+      error: (err: HttpErrorResponse) => {
+        this.archiving.set(false);
+        this.archiveError.set(err.error?.message ?? 'Unable to archive product.');
+      },
     });
   }
 
@@ -504,9 +649,14 @@ export class ErpProductsComponent implements OnInit {
   openAdjust(p: ErpProduct): void {
     this.error.set(null);
     this.success.set(null);
-    this.adjustError.set(null);
+    this.adjustErrors.set({});
     this.adjustForm = this.emptyAdjustForm();
     this.adjusting.set(p);
+  }
+
+  closeAdjust(): void {
+    this.adjusting.set(null);
+    this.adjustErrors.set({});
   }
 
   adjustStock(): void {
@@ -515,17 +665,17 @@ export class ErpProductsComponent implements OnInit {
 
     const qty = Number(this.adjustForm.qty);
     const reason = this.adjustForm.reason.trim();
+    const errors: AdjustFormErrors = {};
     if (!Number.isInteger(qty) || qty < 1) {
-      this.adjustError.set('Quantity must be a positive integer.');
-      return;
+      errors.qty = 'Quantity must be a positive integer.';
     }
     if (!reason) {
-      this.adjustError.set('Reason is required.');
-      return;
+      errors.reason = 'Reason is required.';
     }
+    this.adjustErrors.set(errors);
+    if (Object.keys(errors).length > 0) return;
 
     this.saving.set(true);
-    this.adjustError.set(null);
     this.productsSvc
       .adjustStock(product.id, { type: this.adjustForm.type, qty, reason })
       .subscribe({
@@ -539,7 +689,7 @@ export class ErpProductsComponent implements OnInit {
         },
         error: (err: HttpErrorResponse) => {
           this.saving.set(false);
-          this.adjustError.set(err.error?.message ?? 'Unable to adjust stock.');
+          this.adjustErrors.set({ reason: err.error?.message ?? 'Unable to adjust stock.' });
         },
       });
   }

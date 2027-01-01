@@ -42,6 +42,14 @@ export class DomainConflictError extends Error {
   }
 }
 
+/** Entrada inválida para una regla de negocio (p. ej. rango de fechas del reporte). */
+export class DomainValidationError extends Error {
+  constructor(message: string, public readonly details?: Record<string, unknown>) {
+    super(message);
+    this.name = 'DomainValidationError';
+  }
+}
+
 /**
  * La misma Idempotency-Key se usó con un cuerpo de petición distinto (F0-04).
  * El filtro HTTP la traduce a 422 Unprocessable Entity.

@@ -1322,6 +1322,160 @@ const bearer = () => ({});
       );
     }
 
+    // 16c) F3-03: resumen de negocio por rango (dataset fijo, Europe/Madrid).
+    {
+      const { DataSource: DsF3 } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const dsF3 = app.get(DsF3);
+      const [prodA] = await dsF3.query(
+        `INSERT INTO erp_products (sku, name, price_cents, stock, min_stock)
+         VALUES ('F3-REPORT-A', 'Report A', 1000, 50, 0) RETURNING id`,
+      );
+      const [prodB] = await dsF3.query(
+        `INSERT INTO erp_products (sku, name, price_cents, stock, min_stock)
+         VALUES ('F3-REPORT-B', 'Report B', 500, 1, 1) RETURNING id`,
+      );
+      const insertOrder = async (status, createdAt, totalCents) => {
+        const rows = await dsF3.query(
+          `INSERT INTO erp_orders (customer_name, status, total_cents, created_by, created_at)
+           VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+          ['F3 Report', status, totalCents, adminId, createdAt],
+        );
+        return Number(rows[0].id);
+      };
+      const insertInvoice = async (orderId, number, subtotalCents, issuedAt) => {
+        await dsF3.query(
+          `INSERT INTO erp_invoices
+             (order_id, number, subtotal_cents, tax_cents, total_cents, tax_rate_bps, issued_at, created_at)
+           VALUES ($1, $2, $3, $4, $5, 1600, $6, '2030-01-12 12:00:00')`,
+          [orderId, number, subtotalCents, Math.round(subtotalCents * 0.16), Math.round(subtotalCents * 1.16), issuedAt],
+        );
+      };
+      const insertItem = async (orderId, productId, qty, unitPriceCents) => {
+        await dsF3.query(
+          `INSERT INTO erp_order_items
+             (order_id, product_id, qty, unit_price_cents, line_total_cents)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [orderId, productId, qty, unitPriceCents, qty * unitPriceCents],
+        );
+      };
+
+      // O1: 2030-01-09 23:30 UTC = 2030-01-10 00:30 Madrid → dentro del rango.
+      const o1 = await insertOrder('PAID', '2030-01-09 23:30:00', 11600);
+      // O2: REFUNDED → cuenta en pedidos, pero NO en ventas ni topProducts.
+      const o2 = await insertOrder('REFUNDED', '2030-01-11 12:00:00', 5800);
+      // O3: 2030-01-12 23:30 UTC = 2030-01-13 00:30 Madrid → fuera del rango de pedidos,
+      //     pero su factura se emitió el 2030-01-12 → sí cuenta en ventas.
+      const o3 = await insertOrder('PAID', '2030-01-12 23:30:00', 11599);
+      // O4: dentro del rango.
+      const o4 = await insertOrder('SHIPPED', '2030-01-10 10:00:00', 2900);
+      // O5: fuera del rango.
+      await insertOrder('PENDING', '2030-01-02 10:00:00', 500);
+
+      await insertInvoice(o1, 90001, 10000, '2030-01-10');
+      await insertInvoice(o2, 90002, 5000, '2030-01-11');
+      await insertInvoice(o3, 90003, 9999, '2030-01-12');
+      await insertInvoice(o4, 90004, 2500, '2030-01-12');
+
+      await insertItem(o1, prodA.id, 3, 1000);
+      await insertItem(o2, prodA.id, 100, 50); // REFUNDED: no debe aparecer
+      await insertItem(o3, prodB.id, 2, 500);
+      await insertItem(o4, prodA.id, 1, 2500);
+
+      const summary = await request(
+        'GET',
+        '/api/erp/reports/summary?from=2030-01-10&to=2030-01-12',
+        null,
+        bearer(),
+      );
+      assert(
+        summary.status === 200 &&
+          summary.body.orders.total === 3 &&
+          summary.body.orders.byStatus.PAID === 1 &&
+          summary.body.orders.byStatus.REFUNDED === 1 &&
+          summary.body.orders.byStatus.SHIPPED === 1 &&
+          !summary.body.orders.byStatus.PENDING,
+        'F3-03: pedidos del rango por estado (Madrid UTC+1 y fuera de rango excluidos)',
+      );
+      assert(
+        summary.body.sales &&
+          summary.body.sales.netCents === 22499 &&
+          summary.body.sales.averageCents === 7500,
+        'F3-03: ventas = subtotal de facturas emitidas excluyendo REFUNDED (22499 / 3 = 7500)',
+      );
+      assert(
+        Array.isArray(summary.body.daily) &&
+          summary.body.daily.length === 2 &&
+          summary.body.daily[0].date === '2030-01-10' &&
+          summary.body.daily[0].netCents === 10000 &&
+          summary.body.daily[1].date === '2030-01-12' &&
+          summary.body.daily[1].netCents === 12499,
+        'F3-03: serie diaria agrupada por issued_at',
+      );
+      assert(
+        Array.isArray(summary.body.topProducts) &&
+          summary.body.topProducts.length === 2 &&
+          summary.body.topProducts[0].productId === Number(prodA.id) &&
+          summary.body.topProducts[0].name === 'Report A' &&
+          summary.body.topProducts[0].qty === 4 &&
+          summary.body.topProducts[1].productId === Number(prodB.id) &&
+          summary.body.topProducts[1].qty === 2,
+        'F3-03: topProducts por cantidad vendida sin pedidos REFUNDED',
+      );
+      const lowStockRows = await dsF3.query(
+        `SELECT COUNT(*) AS count FROM erp_products
+          WHERE archived_at IS NULL AND stock <= min_stock`,
+      );
+      assert(
+        summary.body.lowStockCount === Number(lowStockRows[0].count) &&
+          summary.body.lowStockCount >= 1,
+        'F3-03: lowStockCount coincide con el conteo SQL',
+      );
+
+      // Seller: mismos KPIs no financieros, sin sales ni daily.
+      const sellerSummary = await request(
+        'GET',
+        '/api/erp/reports/summary?from=2030-01-10&to=2030-01-12',
+        null,
+        as('seller'),
+      );
+      assert(
+        sellerSummary.status === 200 &&
+          sellerSummary.body.orders.total === 3 &&
+          Array.isArray(sellerSummary.body.topProducts) &&
+          typeof sellerSummary.body.lowStockCount === 'number' &&
+          !('sales' in sellerSummary.body) &&
+          !('daily' in sellerSummary.body),
+        'F3-03: seller no recibe campos financieros (sin sales ni daily)',
+      );
+
+      // Validación de rango: máximo 90 días, fechas reales y from <= to.
+      const tooWide = await request(
+        'GET',
+        '/api/erp/reports/summary?from=2030-01-01&to=2030-04-01',
+        null,
+        bearer(),
+      );
+      const badDate = await request(
+        'GET',
+        '/api/erp/reports/summary?from=2030-02-30&to=2030-03-01',
+        null,
+        bearer(),
+      );
+      const inverted = await request(
+        'GET',
+        '/api/erp/reports/summary?from=2030-01-12&to=2030-01-10',
+        null,
+        bearer(),
+      );
+      assert(
+        tooWide.status === 400 &&
+          badDate.status === 400 &&
+          inverted.status === 400 &&
+          tooWide.body.requestId,
+        'F3-03: rango >90 días, fecha inválida o from>to → 400 con requestId',
+      );
+    }
+
     // 17) Fase 1: sesión con cookies httpOnly, CSRF, refresh rotativo y logout.
     //     (Al final del script: el logout revoca la sesión admin que ya no se necesita.)
     const adminJar = jars.admin;

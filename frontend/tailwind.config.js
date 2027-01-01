@@ -47,6 +47,31 @@ module.exports = {
           'btn-hover': '#6D28D9',
           warn: '#F0B44C',
         },
+        // Tokens del ERP (F4-01, PLAN_REFORMA_ERP §6.1). Valores definidos como
+        // variables CSS bajo `.erp-theme` (claro) y `html.dark .erp-theme` (oscuro).
+        // Namespace propio: no altera landing ni cotizador.
+        erp: {
+          bg: 'rgb(var(--erp-bg) / <alpha-value>)',
+          surface: 'rgb(var(--erp-surface) / <alpha-value>)',
+          'surface-muted': 'rgb(var(--erp-surface-muted) / <alpha-value>)',
+          line: 'rgb(var(--erp-line) / <alpha-value>)',
+          text: 'rgb(var(--erp-text) / <alpha-value>)',
+          'text-muted': 'rgb(var(--erp-text-muted) / <alpha-value>)',
+          action: 'rgb(var(--erp-action) / <alpha-value>)',
+          'action-hover': 'rgb(var(--erp-action-hover) / <alpha-value>)',
+          'action-text': 'rgb(var(--erp-action-text) / <alpha-value>)',
+          'control-border': 'rgb(var(--erp-control-border) / <alpha-value>)',
+          success: 'rgb(var(--erp-success) / <alpha-value>)',
+          warning: 'rgb(var(--erp-warning) / <alpha-value>)',
+          danger: 'rgb(var(--erp-danger) / <alpha-value>)',
+        },
+      },
+      borderRadius: {
+        'erp-control': '6px',
+        'erp-surface': '10px',
+      },
+      boxShadow: {
+        'erp-dialog': '0 10px 30px rgb(0 0 0 / 0.25)',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

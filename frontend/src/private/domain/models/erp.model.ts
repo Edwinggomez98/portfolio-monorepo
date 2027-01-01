@@ -74,6 +74,42 @@ export interface ErpJobRun {
   error: string | null;
 }
 
+export interface ErpPage<T> {
+  items: T[];
+  total: number;
+}
+
+export interface ErpReportOrderStats {
+  total: number;
+  byStatus: Record<string, number>;
+}
+
+export interface ErpReportSales {
+  netCents: number;
+  averageCents: number;
+}
+
+export interface ErpReportDailySales {
+  date: string;
+  netCents: number;
+}
+
+export interface ErpReportTopProduct {
+  productId: number;
+  name: string;
+  qty: number;
+}
+
+export interface ErpReportSummary {
+  orders: ErpReportOrderStats;
+  lowStockCount: number;
+  topProducts: ErpReportTopProduct[];
+  /** Solo admin; omitidos para seller. */
+  sales?: ErpReportSales;
+  /** Solo admin; omitidos para seller. */
+  daily?: ErpReportDailySales[];
+}
+
 export interface DemoCredentials {
   demoMode: boolean;
   admin?: { email: string; password: string };

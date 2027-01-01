@@ -247,11 +247,11 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
   - **Descripción:** aplicar §5.4 a `orders`, `invoices` y `audit`: DTO, puerto, caso de uso y repositorio. Migración `1798761600010`: índice `(created_at DESC, id DESC)` en pedidos y auditoría.
   - **Aceptación:** con 250 filas, `total=250`; páginas sin duplicados; `limit=201` → 400.
   - **Prompt:** «Pagina orders, invoices y audit con el contrato de §5.4 y orden estable por id. Carga las líneas solo de los pedidos de la página.»
-- [ ] **F3-02 · Paginación en frontend** — M · Riesgo medio · Dep: F3-01
+- [x] **F3-02 · Paginación en frontend** — M · Riesgo medio · Dep: F3-01
   - **Descripción:** componente `erp-paginator`, página en la URL y estados de carga, vacío y error. Un `normalizePage()` temporal acepta array u objeto, porque Vercel y Render no despliegan a la vez.
   - **Aceptación:** atrás/adelante conserva la página; el despliegue en cualquier orden no rompe la vista.
   - **Prompt:** «Añade paginación accesible a pedidos, facturas y auditoría, sincronizada con query params. Incluye normalizePage y anota su retirada.»
-- [ ] **F3-03 · Resumen de negocio** — M · Riesgo medio · Dep: F3-01
+- [x] **F3-03 · Resumen de negocio** — M · Riesgo medio · Dep: F3-01
   - **Descripción:** `GET /api/erp/reports/summary` según §5.4, calculado en SQL. Zona horaria `Europe/Madrid`; máximo 90 días.
   - **Aceptación:** los importes cuadran con un dataset fijo; `seller` no recibe campos financieros; no se carga ninguna lista completa.
   - **Prompt:** «Crea el módulo reports con puerto, caso de uso y repositorio SQL. Excluye pedidos REFUNDED de las ventas y omite importes para seller.»
@@ -264,11 +264,11 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
 
 **Objetivo:** interfaz coherente y WCAG 2.2 AA. **DoD:** axe sin violaciones graves, flujo completo con teclado y landing sin cambios visuales.
 
-- [ ] **F4-01 · Tokens y componentes base** — L · Riesgo medio · Dep: F1-07
+- [x] **F4-01 · Tokens y componentes base** — L · Riesgo medio · Dep: F1-07
   - **Descripción:** tokens de §6 como variables CSS bajo `.erp-theme`; colores `erp-*` en Tailwind; componentes en `FE/private/application/erp/ui`. No editar `.card`, `.btn-primary` ni `.input-field`, que son compartidos.
   - **Aceptación:** claro y oscuro funcionan; capturas de landing y cotizador idénticas.
   - **Prompt:** «Crea los tokens y componentes de §6 aislados bajo .erp-theme. No modifiques estilos compartidos ni archivos de FE/public.»
-- [ ] **F4-02 · Formularios y diálogos accesibles (H14)** — M · Riesgo medio · Dep: F4-01
+- [x] **F4-02 · Formularios y diálogos accesibles (H14)** — M · Riesgo medio · Dep: F4-01
   - **Descripción:** `erp-dialog` sobre `<dialog>`; `erp-field` con label y error asociados. Sustituir modales y `confirm()` en productos, pedidos y auditoría.
   - **Aceptación:** Escape cierra, el foco vuelve al disparador y los errores se anuncian.
   - **Prompt:** «Migra modales y confirm() a un dialog nativo accesible y asocia cada label con su control. No cambies la lógica de negocio.»
@@ -276,7 +276,7 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
   - **Descripción:** textos del ERP en español y `lang="es"` en su contenedor; `CentsPipe` en `es-ES`/EUR; env `ERP_CURRENCY=EUR`, `ERP_TAX_RATE=21`; actualizar seed y tests. Aprobar antes: la landing está en inglés. Resetear la demo al desplegar, porque los importes antiguos no se convierten.
   - **Aceptación:** 123456 céntimos se muestran como 1234,56 €; no quedan textos en inglés en `/erp`.
   - **Prompt:** «Localiza solo /erp a español y EUR, con IVA del 21 % por env. Actualiza las expectativas de verify. No toques la landing.»
-- [ ] **F4-04 · Dashboard ejecutivo** — M · Riesgo bajo · Dep: F3-03, F4-01
+- [x] **F4-04 · Dashboard ejecutivo** — M · Riesgo bajo · Dep: F3-03, F4-01
   - **Descripción:** §6.3 con SVG propio, sin librería de gráficos.
   - **Aceptación:** una sola petición de datos; gráfico con tabla alternativa; vista de `seller` sin importes; correcto a 390 px.
   - **Prompt:** «Rehaz el dashboard con reports/summary y §6.3. Incluye carga, vacío y error, y una alternativa tabular al gráfico.»

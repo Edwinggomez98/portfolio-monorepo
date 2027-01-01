@@ -223,3 +223,62 @@
   .landing .is-highlighted { animation: none; background-color: theme('colors.landing.surface-2') !important; }
 }
 
+/* -------------------------------------------------------------------------
+   ERP — tokens de diseño (F4-01, PLAN_REFORMA_ERP §6.1)
+   Todo queda aislado bajo `.erp-theme`: landing, cotizador y estilos
+   compartidos (.card, .btn-primary, .input-field…) no cambian.
+   ------------------------------------------------------------------------- */
+.erp-theme {
+  color-scheme: light;
+  --erp-bg: 249 250 251;              /* #F9FAFB */
+  --erp-surface: 255 255 255;         /* #FFFFFF */
+  --erp-surface-muted: 243 244 246;   /* #F3F4F6 */
+  --erp-line: 229 231 235;            /* #E5E7EB */
+  --erp-text: 17 24 39;               /* #111827 */
+  --erp-text-muted: 107 114 128;      /* #6B7280 — 4,63:1 sobre bg */
+  --erp-action: 37 99 235;            /* #2563EB — 5,17:1 con blanco */
+  --erp-action-hover: 29 78 216;      /* #1D4ED8 */
+  --erp-action-text: 255 255 255;     /* blanco */
+  --erp-control-border: 107 114 128;  /* #6B7280 — 4,83:1 sobre surface */
+  --erp-success: 4 120 87;            /* #047857 — 5,48:1 */
+  --erp-warning: 180 83 9;            /* #B45309 — 5,02:1 */
+  --erp-danger: 185 28 28;            /* #B91C1C — 6,47:1 */
+
+  --erp-radius-control: 6px;
+  --erp-radius-surface: 10px;
+  --erp-motion: 150ms;
+
+  background-color: rgb(var(--erp-bg));
+  color: rgb(var(--erp-text));
+}
+
+html.dark .erp-theme {
+  color-scheme: dark;
+  --erp-bg: 11 17 32;                 /* #0B1120 */
+  --erp-surface: 17 24 39;            /* #111827 */
+  --erp-surface-muted: 31 41 55;      /* #1F2937 */
+  --erp-line: 55 65 81;               /* #374151 */
+  --erp-text: 249 250 251;            /* #F9FAFB */
+  --erp-text-muted: 156 163 175;      /* #9CA3AF — 6,99:1 sobre surface */
+  --erp-action: 6 182 212;            /* #06B6D4 — 7,31:1 con #111827 */
+  --erp-action-hover: 34 211 238;     /* #22D3EE */
+  --erp-action-text: 17 24 39;        /* #111827 */
+  --erp-control-border: 107 114 128;  /* #6B7280 — 3,67:1 sobre surface */
+  --erp-success: 52 211 153;          /* #34D399 — 9,23:1 */
+  --erp-warning: 251 191 36;          /* #FBBF24 — 10,63:1 */
+  --erp-danger: 248 113 113;          /* #F87171 — 6,41:1 */
+}
+
+.erp-theme :focus-visible {
+  outline: 2px solid rgb(var(--erp-action));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .erp-theme, .erp-theme * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

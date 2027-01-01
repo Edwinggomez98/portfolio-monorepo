@@ -22,6 +22,7 @@ import { TypeOrmProductRepository } from '../../adapters/output/persistence/repo
 import { TypeOrmInventoryMoveRepository } from '../../adapters/output/persistence/repositories/erp-inventory-move.repository';
 import { TypeOrmOrderRepository } from '../../adapters/output/persistence/repositories/erp-order.repository';
 import { TypeOrmAuditLogRepository } from '../../adapters/output/persistence/repositories/erp-audit-log.repository';
+import { TypeOrmReportRepository } from '../../adapters/output/persistence/repositories/erp-report.repository';
 import { TypeOrmProductImportRepository } from '../../adapters/output/persistence/repositories/erp-product-import.repository';
 import { BcryptPasswordHasher } from '../../adapters/output/security/bcrypt-hasher.adapter';
 import { JwtAccessTokenService } from '../../adapters/output/security/jwt-token.adapter';
@@ -31,16 +32,22 @@ import { PRODUCT_REPOSITORY } from '../../../application/ports/output/product-re
 import { PRODUCT_IMPORT_REPOSITORY } from '../../../application/ports/output/product-import-repository.port';
 import { INVENTORY_MOVE_REPOSITORY } from '../../../application/ports/output/inventory-repository.port';
 import { ORDER_REPOSITORY } from '../../../application/ports/output/order-repository.port';
+import { REPORT_REPOSITORY } from '../../../application/ports/output/report-repository.port';
 import { AUDIT_LOG } from '../../../application/ports/output/audit-log.port';
 import { AUDIT_OUTBOX } from '../../../application/ports/output/audit-outbox.port';
 import { PASSWORD_HASHER } from '../../../application/ports/output/password-hasher.port';
 import { TOKEN_SERVICE } from '../../../application/ports/output/token-service.port';
+import { LLM_CLIENT } from '../../../application/ports/output/llm-client.port';
+import { DeepSeekLlmClient } from '../../adapters/output/llm/deepseek-llm.adapter';
 
 import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case';
 import { RefreshUseCase } from '../../../application/use-cases/auth/refresh.use-case';
 import { ProductsUseCase } from '../../../application/use-cases/catalog/products.use-case';
 import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-case';
 import { AuditUseCase } from '../../../application/use-cases/audit/audit.use-case';
+import { ReportsUseCase } from '../../../application/use-cases/reports/reports.use-case';
+import { AssistantUseCase } from '../../../application/use-cases/assistant/assistant.use-case';
+import { AssistantRateLimiter } from '../../../application/use-cases/assistant/assistant-rate-limiter';
 
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
 import { ErpAuthController } from './erp-auth.controller';
@@ -50,6 +57,8 @@ import { ErpProductsBulkService } from './erp-products.bulk.service';
 import { ErpOrdersController } from './erp-orders.controller';
 import { ErpInvoicesController } from './erp-invoices.controller';
 import { ErpAuditController } from './erp-audit.controller';
+import { ErpReportsController } from './erp-reports.controller';
+import { ErpAssistantController } from './erp-assistant.controller';
 import { ErpAuditQueueService } from './erp-audit-queue.service';
 import { ErpAuditOutboxRepository } from './erp-audit-outbox.repository';
 import { ErpHealthController } from './erp-health.controller';
@@ -81,6 +90,8 @@ const ENTITIES = [
     ErpOrdersController,
     ErpInvoicesController,
     ErpAuditController,
+    ErpReportsController,
+    ErpAssistantController,
     ErpResetController,
     ErpHealthController,
   ],
@@ -90,17 +101,22 @@ const ENTITIES = [
     { provide: PRODUCT_IMPORT_REPOSITORY, useClass: TypeOrmProductImportRepository },
     { provide: INVENTORY_MOVE_REPOSITORY, useClass: TypeOrmInventoryMoveRepository },
     { provide: ORDER_REPOSITORY, useClass: TypeOrmOrderRepository },
+    { provide: REPORT_REPOSITORY, useClass: TypeOrmReportRepository },
     { provide: AUDIT_LOG, useClass: TypeOrmAuditLogRepository },
     { provide: AUDIT_OUTBOX, useClass: ErpAuditOutboxRepository },
     { provide: PASSWORD_HASHER, useClass: BcryptPasswordHasher },
     { provide: TOKEN_SERVICE, useClass: JwtAccessTokenService },
     { provide: SESSION_REPOSITORY, useClass: TypeOrmSessionRepository },
+    { provide: LLM_CLIENT, useClass: DeepSeekLlmClient },
+    AssistantRateLimiter,
     LoginUseCase,
     RefreshUseCase,
     ProductsUseCase,
     ErpProductsBulkService,
     OrdersUseCase,
     AuditUseCase,
+    ReportsUseCase,
+    AssistantUseCase,
     ErpAuthGuard,
     ErpAuditQueueService,
     ErpHealthService,

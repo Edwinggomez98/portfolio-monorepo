@@ -10,6 +10,7 @@ import { Request, Response } from 'express';
 import {
   DomainConflictError,
   DomainNotFoundError,
+  DomainValidationError,
   IdempotencyMismatchError,
   InsufficientStockError,
   InvalidOrderTransitionError,
@@ -80,6 +81,16 @@ export class ErpDomainErrorFilter implements ExceptionFilter {
         statusCode: HttpStatus.CONFLICT,
         error: 'Conflict',
         message: error.message,
+      });
+      return;
+    }
+
+    if (error instanceof DomainValidationError) {
+      reply(HttpStatus.BAD_REQUEST, {
+        statusCode: HttpStatus.BAD_REQUEST,
+        error: 'ValidationError',
+        message: error.message,
+        ...(error.details ? { details: error.details } : {}),
       });
       return;
     }

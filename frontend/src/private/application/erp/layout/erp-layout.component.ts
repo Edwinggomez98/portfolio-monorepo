@@ -27,7 +27,7 @@ const NAV_ITEMS: NavItem[] = [
   standalone: true,
   imports: [CommonModule, RouterLink, RouterLinkActive, RouterOutlet, IconComponent],
   template: `
-    <div class="min-h-screen bg-gray-50 dark:bg-darkbg transition-colors duration-300">
+    <div class="erp-theme min-h-screen bg-erp-bg text-erp-text transition-colors duration-300">
       <header class="sticky top-0 z-40 bg-white/90 dark:bg-darkbg-card/90 backdrop-blur border-b border-gray-200 dark:border-gray-800">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
           <div class="flex items-center gap-6 min-w-0">
