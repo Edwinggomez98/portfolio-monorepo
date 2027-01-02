@@ -8,7 +8,7 @@ import { IconComponent } from '../../../../shared/components/icon/icon.component
 interface NavItem {
   label: string;
   link: string;
-  icon: 'home' | 'box' | 'shopping-cart' | 'receipt' | 'shield' | 'upload';
+  icon: 'home' | 'box' | 'shopping-cart' | 'receipt' | 'shield' | 'upload' | 'message';
   exact?: boolean;
   adminOnly?: boolean;
 }
@@ -20,6 +20,7 @@ const NAV_ITEMS: NavItem[] = [
   { label: 'Orders', link: '/erp/orders', icon: 'shopping-cart' },
   { label: 'Invoices', link: '/erp/invoices', icon: 'receipt', adminOnly: true },
   { label: 'Audit', link: '/erp/audit', icon: 'shield', adminOnly: true },
+  { label: 'Assistant', link: '/erp/assistant', icon: 'message' },
 ];
 
 @Component({

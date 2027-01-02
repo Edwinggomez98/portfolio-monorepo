@@ -59,6 +59,11 @@ const ERP_CHILDREN: Routes = [
         loadComponent: () =>
           import('./erp/audit/erp-audit.component').then((m) => m.ErpAuditComponent),
       },
+      {
+        path: 'assistant',
+        loadComponent: () =>
+          import('./erp/assistant/erp-assistant.component').then((m) => m.ErpAssistantComponent),
+      },
     ],
   },
 ];

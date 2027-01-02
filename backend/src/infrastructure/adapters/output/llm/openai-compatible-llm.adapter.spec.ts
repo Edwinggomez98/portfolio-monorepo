@@ -1,0 +1,169 @@
+﻿import { OpenAiCompatibleLlmClient } from './openai-compatible-llm.adapter';
+import { LlmUnavailableError } from '../../../../application/ports/output/llm-client.port';
+
+const ENV_KEYS = ['ASSISTANT_ENABLED', 'LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL'] as const;
+
+describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
+  const saved: Record<string, string | undefined> = {};
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    for (const key of ENV_KEYS) saved[key] = process.env[key];
+    delete process.env.ASSISTANT_ENABLED;
+    delete process.env.LLM_API_KEY;
+    delete process.env.LLM_BASE_URL;
+    delete process.env.LLM_MODEL;
+  });
+
+  afterEach(() => {
+    for (const key of ENV_KEYS) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+    global.fetch = originalFetch;
+    jest.restoreAllMocks();
+  });
+
+  it('sin clave o deshabilitado lanza LlmUnavailableError sin llamar a fetch', async () => {
+    const fetchMock = jest.fn();
+    global.fetch = fetchMock as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    await expect(client.complete({ messages: [], tools: [] })).rejects.toBeInstanceOf(
+      LlmUnavailableError,
+    );
+
+    process.env.ASSISTANT_ENABLED = 'true';
+    await expect(client.complete({ messages: [], tools: [] })).rejects.toBeInstanceOf(
+      LlmUnavailableError,
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('usa por defecto z.ai + glm-4.7-flash y parsea tool_calls', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test-secret';
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  function: { name: 'buscar_productos', arguments: '{"query":"lap"}' },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    global.fetch = fetchMock as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    const result = await client.complete({
+      messages: [{ role: 'user', content: 'Busca laptops' }],
+      tools: [
+        {
+          name: 'buscar_productos',
+          description: 'Busca productos',
+          parameters: { type: 'object', properties: {} },
+        },
+      ],
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://api.z.ai/api/paas/v4/chat/completions');
+    expect(init.method).toBe('POST');
+    expect(init.headers.Authorization).toBe('Bearer llm-test-secret');
+    const body = JSON.parse(init.body);
+    expect(body.model).toBe('glm-4.7-flash');
+    expect(body.stream).toBe(false);
+    expect(body.reasoning_effort).toBeUndefined();
+    expect(body.messages).toEqual([{ role: 'user', content: 'Busca laptops' }]);
+    expect(body.tools[0]).toEqual({
+      type: 'function',
+      function: {
+        name: 'buscar_productos',
+        description: 'Busca productos',
+        parameters: { type: 'object', properties: {} },
+      },
+    });
+    expect(result.content).toBeNull();
+    expect(result.toolCalls).toEqual([
+      { id: 'call_1', name: 'buscar_productos', arguments: '{"query":"lap"}' },
+    ]);
+  });
+
+  it('respeta LLM_BASE_URL y LLM_MODEL y mapea mensajes assistant/tool', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test';
+    process.env.LLM_BASE_URL = 'https://llm.test/v4/';
+    process.env.LLM_MODEL = 'modelo-custom';
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: 'Listo' } }] }),
+    });
+    global.fetch = fetchMock as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    const result = await client.complete({
+      messages: [
+        { role: 'system', content: 'sys' },
+        { role: 'assistant', content: null, toolCalls: [{ id: 'c1', name: 'listar_pedidos', arguments: '{}' }] },
+        { role: 'tool', content: '{"ok":true}', toolCallId: 'c1', name: 'listar_pedidos' },
+      ],
+      tools: [],
+    });
+
+    expect(fetchMock.mock.calls[0][0]).toBe('https://llm.test/v4/chat/completions');
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.model).toBe('modelo-custom');
+    expect(body.tools).toBeUndefined();
+    expect(body.tool_choice).toBeUndefined();
+    expect(body.messages[1]).toEqual({
+      role: 'assistant',
+      content: null,
+      tool_calls: [{ id: 'c1', type: 'function', function: { name: 'listar_pedidos', arguments: '{}' } }],
+    });
+    expect(body.messages[2]).toEqual({ role: 'tool', tool_call_id: 'c1', content: '{"ok":true}' });
+    expect(result).toEqual({ content: 'Listo', toolCalls: [] });
+  });
+
+  it('proveedor caído (fetch rechaza), HTTP no-2xx o JSON inválido → LlmUnavailableError', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test';
+    const client = new OpenAiCompatibleLlmClient();
+
+    global.fetch = jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) as never;
+    await expect(client.complete({ messages: [], tools: [] })).rejects.toBeInstanceOf(
+      LlmUnavailableError,
+    );
+
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({}),
+    }) as never;
+    await expect(client.complete({ messages: [], tools: [] })).rejects.toBeInstanceOf(
+      LlmUnavailableError,
+    );
+
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new Error('bad json');
+      },
+    }) as never;
+    await expect(client.complete({ messages: [], tools: [] })).rejects.toBeInstanceOf(
+      LlmUnavailableError,
+    );
+  });
+});

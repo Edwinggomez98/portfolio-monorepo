@@ -1476,6 +1476,186 @@ const bearer = () => ({});
       );
     }
 
+    // 16d) F5-01: asistente deshabilitado/sin clave → 503
+    //      (el ERP arranca igual) y validación del DTO (máx. 10 mensajes).
+    {
+      delete process.env.ASSISTANT_ENABLED;
+      delete process.env.LLM_API_KEY;
+      delete process.env.LLM_BASE_URL;
+      delete process.env.LLM_MODEL;
+      const disabled = await request(
+        'POST',
+        '/api/erp/assistant/chat',
+        { messages: [{ role: 'user', content: 'Hola' }] },
+        as('admin'),
+      );
+      assert(
+        disabled.status === 503 && disabled.body.requestId,
+        'F5-01: sin ASSISTANT_ENABLED/clave el asistente responde 503 con requestId',
+      );
+      const tooManyMessages = await request(
+        'POST',
+        '/api/erp/assistant/chat',
+        {
+          messages: Array.from({ length: 11 }, () => ({ role: 'user', content: 'Hola' })),
+        },
+        as('admin'),
+      );
+      assert(
+        tooManyMessages.status === 400,
+        'F5-01: más de 10 mensajes en el chat → 400',
+      );
+    }
+
+    // 16e) F5-02: propuestas firmadas (HMAC) y confirmación solo admin,
+    //      caducidad, firma alterada y confirmación idempotente.
+    {
+      const crypto = require('crypto');
+      const secret =
+        process.env.ASSISTANT_CONFIRM_SECRET ||
+        process.env.ERP_CSRF_SECRET ||
+        process.env.ERP_JWT_SECRET;
+      const signProposal = (payload) => {
+        const body = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+        const sig = crypto.createHmac('sha256', secret).update(body).digest('base64url');
+        return `${body}.${sig}`;
+      };
+      const makePayload = (uid, action, args, extra = {}) => ({
+        v: 1,
+        uid,
+        action,
+        args,
+        iat: Date.now() - 1000,
+        exp: Date.now() + 5 * 60_000,
+        nonce: `verify-${action}-${uid}-${Math.random().toString(36).slice(2)}`,
+        ...extra,
+      });
+      const adminId = loginAdmin.body.user.id;
+      const sellerId = loginSeller.body.user.id;
+      const createArgs = {
+        sku: 'ASSIST-VERIFY-1',
+        name: 'Producto Asistente',
+        description: null,
+        priceCents: 1500,
+        stock: 4,
+        minStock: 1,
+      };
+
+      const sellerToken = signProposal(makePayload(sellerId, 'crear_producto', createArgs));
+      const sellerConfirm = await request(
+        'POST',
+        '/api/erp/assistant/confirm',
+        { token: sellerToken },
+        as('seller'),
+      );
+      assert(
+        sellerConfirm.status === 403,
+        'F5-02: seller no puede confirmar propuestas → 403',
+      );
+
+      const validCreatePayload = makePayload(adminId, 'crear_producto', createArgs);
+      const validCreateToken = signProposal(validCreatePayload);
+      const tampered = `${validCreateToken.slice(0, -1)}${
+        validCreateToken.endsWith('A') ? 'B' : 'A'
+      }`;
+      const tamperedRes = await request(
+        'POST',
+        '/api/erp/assistant/confirm',
+        { token: tampered },
+        as('admin'),
+      );
+      const expiredRes = await request(
+        'POST',
+        '/api/erp/assistant/confirm',
+        { token: signProposal(makePayload(adminId, 'crear_producto', createArgs, { exp: Date.now() - 1000 })) },
+        as('admin'),
+      );
+      assert(
+        tamperedRes.status === 400 && expiredRes.status === 400,
+        'F5-02: firma alterada o caducada → 400',
+      );
+
+      const { DataSource: DsF5 } = require(path.join(BACKEND, 'node_modules', 'typeorm'));
+      const dsF5 = app.get(DsF5);
+      const beforeRows = await dsF5.query(
+        `SELECT id FROM erp_products WHERE sku = 'ASSIST-VERIFY-1'`,
+      );
+      assert(beforeRows.length === 0, 'F5-02: sin confirmar no se crea el producto');
+
+      const confirmCreate1 = await request(
+        'POST',
+        '/api/erp/assistant/confirm',
+        { token: validCreateToken },
+        as('admin'),
+      );
+      const confirmCreate2 = await request(
+        'POST',
+        '/api/erp/assistant/confirm',
+        { token: validCreateToken },
+        as('admin'),
+      );
+      const afterRows = await dsF5.query(
+        `SELECT id FROM erp_products WHERE sku = 'ASSIST-VERIFY-1'`,
+      );
+      assert(
+        confirmCreate1.status === 200 &&
+          confirmCreate1.body.action === 'crear_producto' &&
+          confirmCreate1.body.product.sku === 'ASSIST-VERIFY-1' &&
+          confirmCreate2.status === 200 &&
+          confirmCreate2.body.product.id === confirmCreate1.body.product.id &&
+          afterRows.length === 1,
+        'F5-02: confirmar crear_producto lo crea una sola vez (idempotente por token)',
+      );
+
+      // pagar_pedido: pedido PENDING nuevo → confirmar dos veces emite una sola factura.
+      const productRes = await request('GET', '/api/erp/products?limit=1', null, as('admin'));
+      const productId = productRes.body.items[0].id;
+      const orderRes = await request(
+        'POST',
+        '/api/erp/orders',
+        { customerName: 'Cliente Asistente', lines: [{ productId, qty: 1 }] },
+        as('admin'),
+      );
+      assert(orderRes.status === 201, 'F5-02: pedido PENDING de prueba creado');
+      const orderId = orderRes.body.id;
+      // F3-03 inserta facturas manuales con números altos; sincronizamos la
+      // secuencia en pg-mem para que el siguiente número no choque.
+      await dsF5.query(
+        `SELECT setval('erp_invoice_number_seq', (SELECT COALESCE(MAX(number), 0) FROM erp_invoices))`,
+      );
+      const payToken = signProposal(makePayload(adminId, 'pagar_pedido', { orderId }));
+      const invoicesBefore = await dsF5.query(
+        `SELECT id FROM erp_invoices WHERE order_id = $1`,
+        [orderId],
+      );
+      assert(invoicesBefore.length === 0, 'F5-02: sin confirmar el pedido no se paga');
+      const pay1 = await request(
+        'POST',
+        '/api/erp/assistant/confirm',
+        { token: payToken },
+        as('admin'),
+      );
+      const pay2 = await request(
+        'POST',
+        '/api/erp/assistant/confirm',
+        { token: payToken },
+        as('admin'),
+      );
+      const invoicesAfter = await dsF5.query(
+        `SELECT id FROM erp_invoices WHERE order_id = $1`,
+        [orderId],
+      );
+      assert(
+        pay1.status === 200 &&
+          pay1.body.action === 'pagar_pedido' &&
+          pay1.body.order.status === 'PAID' &&
+          pay2.status === 200 &&
+          pay2.body.order.id === orderId &&
+          invoicesAfter.length === 1,
+        'F5-02: confirmar pagar_pedido dos veces no duplica la factura',
+      );
+    }
+
     // 17) Fase 1: sesión con cookies httpOnly, CSRF, refresh rotativo y logout.
     //     (Al final del script: el logout revoca la sesión admin que ya no se necesita.)
     const adminJar = jars.admin;

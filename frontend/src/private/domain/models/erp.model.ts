@@ -110,6 +110,32 @@ export interface ErpReportSummary {
   daily?: ErpReportDailySales[];
 }
 
+export type AssistantAction = 'crear_producto' | 'pagar_pedido';
+
+export interface AssistantMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+/** Propuesta firmada devuelta por el asistente (F5-02/F5-03). */
+export interface AssistantProposal {
+  token: string;
+  action: AssistantAction;
+  arguments: Record<string, unknown>;
+  expiresAt: string;
+}
+
+export interface AssistantChatResponse {
+  reply: string;
+  proposals: AssistantProposal[];
+}
+
+export interface AssistantConfirmResult {
+  action: AssistantAction;
+  product?: ErpProduct;
+  order?: ErpOrder;
+}
+
 export interface DemoCredentials {
   demoMode: boolean;
   admin?: { email: string; password: string };

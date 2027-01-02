@@ -422,6 +422,59 @@ Guardrails:
 
 ---
 
+## Asistente IA (`/api/erp/assistant`) — chat admin y seller; confirm solo admin
+
+### `POST /api/erp/assistant/chat`
+
+Requiere sesión + `X-CSRF-Token`. Cuerpo con los últimos mensajes (1-10) de rol `user` o `assistant`, cada uno de hasta 4000 caracteres:
+
+```json
+{ "messages": [{ "role": "user", "content": "¿Qué productos tienen poco stock?" }] }
+```
+
+Respuesta `200`:
+
+```json
+{
+  "reply": "...",
+  "proposals": [
+    {
+      "token": "<payload.firma>",
+      "action": "pagar_pedido",
+      "arguments": { "orderId": 8 },
+      "expiresAt": "2026-12-30T12:05:00.000Z"
+    }
+  ]
+}
+```
+
+- Herramientas de lectura: `buscar_productos` (búsqueda por SKU/nombre, máx. 10 resultados) y `listar_pedidos` (id, estado, total y fecha; sin nombre de cliente ni emails). Máximo 4 vueltas de herramientas.
+- Herramientas de escritura: `crear_producto` y `pagar_pedido` **solo generan una propuesta firmada** (HMAC-SHA256, 5 min, ligada al usuario autenticado). El chat nunca modifica datos; la propuesta se confirma después con `/confirm`.
+- `429 TooManyRequests`: límite de 10 mensajes/min por usuario o 100/día global; incluye `retryAfterSeconds`.
+- `503 ServiceUnavailable`: `ASSISTANT_ENABLED!=true`, falta `LLM_API_KEY` o el proveedor no responde. El ERP arranca y navega igual sin clave.
+- `400`: DTO inválido (p. ej. más de 10 mensajes o rol no permitido).
+
+### `POST /api/erp/assistant/confirm` — solo admin
+
+Requiere sesión admin + `X-CSRF-Token`:
+
+```json
+{ "token": "<payload.firma devuelto en proposals>" }
+```
+
+Respuesta `200`:
+
+```json
+{ "action": "pagar_pedido", "order": { "id": 8, "status": "PAID" } }
+```
+
+- Rechaza firma alterada, caducada, mal formada o argumentos inválidos → `400 InvalidProposal`.
+- `seller` u otro usuario distinto del firmado → `403`.
+- Confirmar dos veces (o en paralelo) el mismo token devuelve el mismo resultado sin duplicar producto ni factura; si la ejecución falla, el token puede reintentarse.
+- `503` si falta el secreto de firma (`ASSISTANT_CONFIRM_SECRET`, fallback `ERP_CSRF_SECRET`/`ERP_JWT_SECRET`).
+
+---
+
 ## Rutas del frontend ERP
 
 | Ruta | Acceso | Descripción |
@@ -434,3 +487,4 @@ Guardrails:
 | `/erp/invoices` | Admin (backend) | Listado y detalle de facturas. |
 | `/erp/invoices/:id/print` | Admin (backend) | Factura imprimible + descarga PDF (`jsPDF`). |
 | `/erp/audit` | Admin (backend) | Auditoría, historial de resets y botón de reset manual. |
+| `/erp/assistant` | Autenticado (confirmar solo admin) | Chat del asistente IA: historial en memoria (últimos 10 mensajes), propuestas firmadas con tarjeta Confirmar/Cancelar y datos exactos. |

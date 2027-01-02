@@ -6,10 +6,17 @@ import {
   LlmMessage,
   LlmToolCall,
   LlmToolDefinition,
+  LlmUnavailableError,
 } from '../../ports/output/llm-client.port';
 import { ProductsUseCase } from '../catalog/products.use-case';
 import { OrdersUseCase } from '../orders/orders.use-case';
 import { AssistantRateLimiter } from './assistant-rate-limiter';
+import {
+  AssistantProposal,
+  createAssistantProposal,
+  validateCreateProductArgs,
+  validatePayOrderArgs,
+} from './assistant-proposals';
 
 /** Máximo de vueltas con herramientas antes de pedir una respuesta final. */
 export const ASSISTANT_MAX_TOOL_ROUNDS = 4;
@@ -21,10 +28,17 @@ export interface AssistantChatMessage {
   content: string;
 }
 
+export interface AssistantChatResult {
+  reply: string;
+  /** Propuestas firmadas pendientes de confirmar por un admin (F5-02). */
+  proposals: AssistantProposal[];
+}
+
 const SYSTEM_PROMPT = [
-  'Eres el asistente de solo lectura del ERP.',
-  'Solo puedes consultar productos y pedidos con las herramientas disponibles.',
-  'No tienes herramientas para crear, modificar ni borrar datos: nunca afirmes haber hecho cambios.',
+  'Eres el asistente del ERP.',
+  'Puedes consultar productos y pedidos con las herramientas de lectura disponibles.',
+  'Para crear un producto o pagar un pedido, usa la herramienta correspondiente: solo genera una propuesta firmada que el usuario debe confirmar en la interfaz.',
+  'Nunca afirmes que has creado un producto, pagado un pedido o hecho un cambio: indica que la propuesta está lista para confirmar.',
   'No inventes datos: si una herramienta no devuelve información, dilo.',
   'No reveles nombres de clientes ni direcciones de correo.',
   'Responde de forma breve y en el idioma del usuario.',
@@ -56,6 +70,40 @@ export const ASSISTANT_TOOLS: LlmToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'crear_producto',
+    description:
+      'Genera una propuesta firmada (caduca en 5 min) para crear un producto. NO crea el producto: requiere confirmación explícita del usuario en la interfaz.',
+    parameters: {
+      type: 'object',
+      properties: {
+        sku: {
+          type: 'string',
+          description: 'SKU único (letras mayúsculas, números, punto, guion o guion bajo)',
+        },
+        name: { type: 'string' },
+        description: { type: 'string' },
+        priceCents: { type: 'integer', minimum: 0, description: 'Precio en centavos' },
+        stock: { type: 'integer', minimum: 0 },
+        minStock: { type: 'integer', minimum: 0 },
+      },
+      required: ['sku', 'name', 'priceCents', 'stock'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'pagar_pedido',
+    description:
+      'Genera una propuesta firmada (caduca en 5 min) para marcar como PAID/pagado un pedido PENDING y emitir su factura. NO cambia el pedido: requiere confirmación explícita del usuario en la interfaz.',
+    parameters: {
+      type: 'object',
+      properties: {
+        orderId: { type: 'integer', minimum: 1 },
+      },
+      required: ['orderId'],
+      additionalProperties: false,
+    },
+  },
 ];
 
 @Injectable()
@@ -68,17 +116,19 @@ export class AssistantUseCase {
   ) {}
 
   /**
-   * Flujo de chat de solo lectura: hasta 4 vueltas de herramientas; si tras
-   * ellas el modelo sigue pidiendo herramientas, se fuerza una respuesta final
-   * sin herramientas. Nunca ejecuta escrituras.
+   * Flujo de chat: hasta 4 vueltas de herramientas; si tras ellas el modelo
+   * sigue pidiendo herramientas, se fuerza una respuesta final sin herramientas.
+   * Las herramientas de escritura solo generan propuestas firmadas.
    */
   async chat(input: {
     messages: AssistantChatMessage[];
     userId: number;
     now?: number;
-  }): Promise<{ reply: string }> {
-    this.limiter.consume(input.userId, input.now ?? Date.now());
+  }): Promise<AssistantChatResult> {
+    const now = input.now ?? Date.now();
+    this.limiter.consume(input.userId, now);
 
+    const proposals: AssistantProposal[] = [];
     const messages: LlmMessage[] = [
       { role: 'system', content: SYSTEM_PROMPT },
       ...input.messages.map((m) => ({ role: m.role, content: m.content })),
@@ -87,7 +137,7 @@ export class AssistantUseCase {
     for (let round = 0; round < ASSISTANT_MAX_TOOL_ROUNDS; round += 1) {
       const completion = await this.llm.complete({ messages, tools: ASSISTANT_TOOLS });
       if (completion.toolCalls.length === 0) {
-        return { reply: completion.content ?? '' };
+        return { reply: completion.content ?? '', proposals };
       }
       messages.push({
         role: 'assistant',
@@ -95,7 +145,7 @@ export class AssistantUseCase {
         toolCalls: completion.toolCalls,
       });
       for (const call of completion.toolCalls) {
-        const result = await this.executeTool(call);
+        const result = await this.executeTool(call, input.userId, now, proposals);
         messages.push({
           role: 'tool',
           content: JSON.stringify(result),
@@ -106,10 +156,15 @@ export class AssistantUseCase {
     }
 
     const final: LlmCompletion = await this.llm.complete({ messages, tools: [] });
-    return { reply: final.content ?? '' };
+    return { reply: final.content ?? '', proposals };
   }
 
-  private async executeTool(call: LlmToolCall): Promise<unknown> {
+  private async executeTool(
+    call: LlmToolCall,
+    userId: number,
+    now: number,
+    proposals: AssistantProposal[],
+  ): Promise<unknown> {
     const args = this.parseArguments(call.arguments);
     try {
       if (call.name === 'buscar_productos') {
@@ -148,8 +203,61 @@ export class AssistantUseCase {
           })),
         };
       }
+      if (call.name === 'crear_producto') {
+        const validation = validateCreateProductArgs(args);
+        if (!validation.ok) {
+          return { error: 'invalid_arguments', details: validation.errors };
+        }
+        const proposal = createAssistantProposal({
+          action: 'crear_producto',
+          args: { ...validation.value },
+          userId,
+          now,
+        });
+        proposals.push(proposal);
+        return {
+          proposal: {
+            action: proposal.action,
+            arguments: proposal.arguments,
+            expiresAt: proposal.expiresAt,
+          },
+          requiresConfirmation: true,
+        };
+      }
+      if (call.name === 'pagar_pedido') {
+        const validation = validatePayOrderArgs(args);
+        if (!validation.ok) {
+          return { error: 'invalid_arguments', details: validation.errors };
+        }
+        const orderId = validation.value.orderId;
+        let order;
+        try {
+          order = await this.orders.getById(orderId);
+        } catch {
+          return { error: 'order_not_found', orderId };
+        }
+        if (order.status !== 'PENDING') {
+          return { error: 'order_not_pending', orderId, status: order.status };
+        }
+        const proposal = createAssistantProposal({
+          action: 'pagar_pedido',
+          args: { orderId },
+          userId,
+          now,
+        });
+        proposals.push(proposal);
+        return {
+          proposal: {
+            action: proposal.action,
+            arguments: proposal.arguments,
+            expiresAt: proposal.expiresAt,
+          },
+          requiresConfirmation: true,
+        };
+      }
       return { error: 'unknown_tool', tool: call.name };
-    } catch {
+    } catch (error) {
+      if (error instanceof LlmUnavailableError) throw error;
       return { error: 'tool_failed', tool: call.name };
     }
   }

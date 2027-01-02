@@ -297,15 +297,15 @@ No contratar Starter antes de F2-04. Neon Free ofrece 100 CU-h, unas 400 h a 0,2
 
 **Objetivo:** consultar y operar el ERP en lenguaje natural. **DoD:** leer, crear y pagar desde el chat, sin escrituras sin confirmar.
 
-- [ ] **F5-01 · Asistente de solo lectura** — M · Riesgo medio · Dep: F1-07, F2-03
+- [x] **F5-01 · Asistente de solo lectura** — M · Riesgo medio · Dep: F1-07, F2-03
   - **Descripción:** puerto `LlmClient` y adaptador DeepSeek con `fetch` (modelo `deepseek-flash`, sin razonamiento). `POST /api/erp/assistant/chat` con `buscar_productos` y `listar_pedidos`, que llaman a casos de uso existentes. Máximo 4 vueltas de herramientas y 10 resultados. Env: `ASSISTANT_ENABLED`, `DEEPSEEK_API_KEY`. Límite de 10 mensajes/min por usuario y 100/día en total. No enviar nombres de clientes ni emails de la BD.
   - **Aceptación:** con un LLM falso, los tests cubren respuesta, herramienta, límite y proveedor caído (503); sin clave, el ERP arranca igual.
   - **Prompt:** «Crea el asistente de solo lectura respetando la arquitectura hexagonal, sin SDK nuevos. CI nunca llama a la API real.»
-- [ ] **F5-02 · Acciones con confirmación** — M · Riesgo alto · Dep: F5-01
+- [x] **F5-02 · Acciones con confirmación** — M · Riesgo alto · Dep: F5-01
   - **Descripción:** `crear_producto` y `pagar_pedido` solo devuelven una propuesta firmada (HMAC: usuario, acción, argumentos, caduca en 5 min). `POST /api/erp/assistant/confirm` verifica firma y rol, valida los argumentos y ejecuta el caso de uso.
   - **Aceptación:** sin confirmar no cambia nada; `seller`, firma alterada o caducada se rechazan; confirmar dos veces no duplica producto ni factura.
   - **Prompt:** «El modelo propone y nunca ejecuta escrituras. Reutiliza validaciones y casos de uso. Sin SQL libre ni shell.»
-- [ ] **F5-03 · Chat en Angular** — M · Riesgo bajo · Dep: F5-02
+- [x] **F5-03 · Chat en Angular** — M · Riesgo bajo · Dep: F5-02
   - **Descripción:** vista `/erp/assistant` con mensajes, estado de carga, error y tarjeta Confirmar/Cancelar que muestre los datos exactos. Historial solo en memoria, últimos 10 mensajes. Respuestas como texto, sin `innerHTML`.
   - **Aceptación:** los cuatro ejemplos funcionan; cancelar no llama a `confirm`.
   - **Prompt:** «Crea un chat mínimo con los estilos actuales del ERP. Sin streaming ni librerías.»

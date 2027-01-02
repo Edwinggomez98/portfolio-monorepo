@@ -6,22 +6,22 @@ import {
   LlmMessage,
   LlmToolCall,
   LlmUnavailableError,
-} from '../../../application/ports/output/llm-client.port';
+} from '../../../../application/ports/output/llm-client.port';
 
-const DEFAULT_BASE_URL = 'https://api.deepseek.com';
-/** Modelo fijo del plan F5-01: sin razonamiento. */
-const DEFAULT_MODEL = 'deepseek-flash';
+const DEFAULT_BASE_URL = 'https://api.z.ai/api/paas/v4';
+/** Modelo por defecto (sin razonamiento). Configurable con LLM_MODEL. */
+const DEFAULT_MODEL = 'glm-4.7-flash';
 
-interface DeepSeekToolCall {
+interface ProviderToolCall {
   id?: string;
   function?: { name?: string; arguments?: string };
 }
 
-interface DeepSeekResponse {
+interface ProviderResponse {
   choices?: Array<{
     message?: {
       content?: string | null;
-      tool_calls?: DeepSeekToolCall[];
+      tool_calls?: ProviderToolCall[];
     };
   }>;
   error?: { message?: string };
@@ -29,23 +29,26 @@ interface DeepSeekResponse {
 
 /**
  * Adaptador LLM compatible con la API de chat de OpenAI usando `fetch`
- * (sin SDK, F5-01). Lee `ASSISTANT_ENABLED` y `DEEPSEEK_API_KEY` en cada
- * llamada para que el ERP arranque aunque no haya clave configurada.
+ * (sin SDK, F5-01/F5-02). Env: `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`
+ * (por defecto https://api.z.ai/api/paas/v4 y glm-4.7-flash) y
+ * `ASSISTANT_ENABLED`. La clave se lee en cada llamada para que el ERP
+ * arranque aunque no esté configurada.
  */
 @Injectable()
-export class DeepSeekLlmClient implements LlmClient {
+export class OpenAiCompatibleLlmClient implements LlmClient {
   async complete(request: LlmCompletionRequest): Promise<LlmCompletion> {
     if (process.env.ASSISTANT_ENABLED !== 'true') {
       throw new LlmUnavailableError('El asistente está deshabilitado');
     }
-    const apiKey = process.env.DEEPSEEK_API_KEY;
+    const apiKey = process.env.LLM_API_KEY;
     if (!apiKey) {
       throw new LlmUnavailableError('El asistente no tiene clave configurada');
     }
 
-    const baseUrl = (process.env.DEEPSEEK_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    const baseUrl = (process.env.LLM_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
+    const model = process.env.LLM_MODEL || DEFAULT_MODEL;
     const body: Record<string, unknown> = {
-      model: DEFAULT_MODEL,
+      model,
       messages: request.messages.map((m) => this.toOpenAiMessage(m)),
       stream: false,
     };
@@ -79,9 +82,9 @@ export class DeepSeekLlmClient implements LlmClient {
       throw new LlmUnavailableError(`El proveedor LLM respondió ${response.status}`);
     }
 
-    let payload: DeepSeekResponse;
+    let payload: ProviderResponse;
     try {
-      payload = (await response.json()) as DeepSeekResponse;
+      payload = (await response.json()) as ProviderResponse;
     } catch {
       throw new LlmUnavailableError('Respuesta inválida del proveedor LLM');
     }
@@ -118,7 +121,7 @@ export class DeepSeekLlmClient implements LlmClient {
     return { role: message.role, content: message.content ?? '' };
   }
 
-  private toToolCall(call: DeepSeekToolCall): LlmToolCall {
+  private toToolCall(call: ProviderToolCall): LlmToolCall {
     const args = call.function?.arguments;
     return {
       id: call.id || `call_${Math.random().toString(36).slice(2, 10)}`,

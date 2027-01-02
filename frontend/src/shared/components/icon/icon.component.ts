@@ -34,7 +34,8 @@ export type IconName =
   | 'alert-triangle' // error / stock bajo
   | 'check-circle'   // éxito
   | 'clock'          // ejecución / estado
-  | 'trending-up';   // dashboard
+  | 'trending-up'    // dashboard
+  | 'message';       // asistente / chat
 
 @Component({
   selector: 'app-icon',
@@ -163,6 +164,9 @@ export type IconName =
         @case ('trending-up') {
           <path d="m3 17 6-6 4 4 8-8" />
           <path d="M17 7h4v4" />
+        }
+        @case ('message') {
+          <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" />
         }
       }
     </svg>

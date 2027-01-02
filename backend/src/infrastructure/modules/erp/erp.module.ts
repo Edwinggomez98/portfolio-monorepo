@@ -38,7 +38,7 @@ import { AUDIT_OUTBOX } from '../../../application/ports/output/audit-outbox.por
 import { PASSWORD_HASHER } from '../../../application/ports/output/password-hasher.port';
 import { TOKEN_SERVICE } from '../../../application/ports/output/token-service.port';
 import { LLM_CLIENT } from '../../../application/ports/output/llm-client.port';
-import { DeepSeekLlmClient } from '../../adapters/output/llm/deepseek-llm.adapter';
+import { OpenAiCompatibleLlmClient } from '../../adapters/output/llm/openai-compatible-llm.adapter';
 
 import { LoginUseCase } from '../../../application/use-cases/auth/login.use-case';
 import { RefreshUseCase } from '../../../application/use-cases/auth/refresh.use-case';
@@ -47,6 +47,7 @@ import { OrdersUseCase } from '../../../application/use-cases/orders/orders.use-
 import { AuditUseCase } from '../../../application/use-cases/audit/audit.use-case';
 import { ReportsUseCase } from '../../../application/use-cases/reports/reports.use-case';
 import { AssistantUseCase } from '../../../application/use-cases/assistant/assistant.use-case';
+import { AssistantConfirmUseCase } from '../../../application/use-cases/assistant/assistant-confirm.use-case';
 import { AssistantRateLimiter } from '../../../application/use-cases/assistant/assistant-rate-limiter';
 
 import { ErpAuthGuard } from '../../guards/erp-auth.guard';
@@ -107,7 +108,7 @@ const ENTITIES = [
     { provide: PASSWORD_HASHER, useClass: BcryptPasswordHasher },
     { provide: TOKEN_SERVICE, useClass: JwtAccessTokenService },
     { provide: SESSION_REPOSITORY, useClass: TypeOrmSessionRepository },
-    { provide: LLM_CLIENT, useClass: DeepSeekLlmClient },
+    { provide: LLM_CLIENT, useClass: OpenAiCompatibleLlmClient },
     AssistantRateLimiter,
     LoginUseCase,
     RefreshUseCase,
@@ -117,6 +118,7 @@ const ENTITIES = [
     AuditUseCase,
     ReportsUseCase,
     AssistantUseCase,
+    AssistantConfirmUseCase,
     ErpAuthGuard,
     ErpAuditQueueService,
     ErpHealthService,
