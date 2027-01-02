@@ -11,38 +11,7 @@ export type ErpAlertTone = 'info' | 'success' | 'warning' | 'danger';
   selector: 'erp-alert',
   standalone: true,
   imports: [IconComponent],
-  template: `
-    <div
-      [attr.role]="isUrgent() ? 'alert' : 'status'"
-      [attr.aria-live]="isUrgent() ? 'assertive' : 'polite'"
-      class="flex items-start justify-between gap-3 rounded-erp-surface border px-4 py-3 text-sm"
-      [class]="toneClass()"
-    >
-      <span class="flex items-start gap-2">
-        <app-icon
-          [name]="isUrgent() ? 'alert-triangle' : 'check-circle'"
-          [size]="16"
-          class="mt-0.5 shrink-0"
-        />
-        <span>
-          @if (title()) {
-            <strong class="block font-semibold">{{ title() }}</strong>
-          }
-          <ng-content />
-        </span>
-      </span>
-      @if (dismissible()) {
-        <button
-          type="button"
-          (click)="dismissed.emit()"
-          aria-label="Descartar aviso"
-          class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-erp-control hover:bg-current/10"
-        >
-          <app-icon name="x" [size]="14" />
-        </button>
-      }
-    </div>
-  `,
+  templateUrl: './erp-alert.component.html',
 })
 export class ErpAlertComponent {
   readonly tone = input<ErpAlertTone>('info');

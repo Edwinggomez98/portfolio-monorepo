@@ -9,18 +9,7 @@ import { Component, input } from '@angular/core';
   selector: 'erp-table',
   standalone: true,
   encapsulation: 0, // ViewEncapsulation.None, acotado por el selector `erp-table`
-  template: `
-    <div
-      class="overflow-x-auto rounded-erp-surface border border-erp-line bg-erp-surface"
-    >
-      <table [attr.aria-busy]="busy() || null">
-        @if (caption()) {
-          <caption class="sr-only">{{ caption() }}</caption>
-        }
-        <ng-content />
-      </table>
-    </div>
-  `,
+  templateUrl: './erp-table.component.html',
   styles: [
     `
       erp-table table {

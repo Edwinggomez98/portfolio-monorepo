@@ -32,7 +32,6 @@ describe('ErpAuthService (sesión con cookies httpOnly)', () => {
   describe('login', () => {
     it('hace POST con credenciales same-origin y guarda el usuario del cuerpo', () => {
       const body: LoginResponse = {
-        sid: 'sid-1',
         role: 'admin',
         email: 'admin@erp.demo',
         user: adminMe,
@@ -59,7 +58,6 @@ describe('ErpAuthService (sesión con cookies httpOnly)', () => {
       service.login('seller', 'x').subscribe();
       const req = httpMock.expectOne(`${AUTH_URL}/login`);
       req.flush({
-        sid: 'sid-2',
         role: 'seller',
         email: 'seller@erp.demo',
         user: sellerMe,
@@ -73,7 +71,6 @@ describe('ErpAuthService (sesión con cookies httpOnly)', () => {
     it('si el cuerpo no trae user no autentica', () => {
       service.login('x', 'y').subscribe();
       httpMock.expectOne(`${AUTH_URL}/login`).flush({
-        sid: 'sid-1',
         role: 'admin',
         email: 'admin@erp.demo',
         demoMode: false,
@@ -152,7 +149,7 @@ describe('ErpAuthService (sesión con cookies httpOnly)', () => {
 
       const req = httpMock.expectOne(`${AUTH_URL}/refresh`);
       expect(req.request.method).toBe('POST');
-      req.flush({ sid: 'sid-1' });
+      req.flush({ user: adminMe });
 
       expect(result).toEqual({ ok: true });
     });
@@ -164,7 +161,7 @@ describe('ErpAuthService (sesión con cookies httpOnly)', () => {
       httpMock
         .expectOne(`${AUTH_URL}/refresh`)
         .flush({ error: 'RACE' }, { status: 409, statusText: 'Conflict' });
-      httpMock.expectOne(`${AUTH_URL}/refresh`).flush({ sid: 'sid-1' });
+      httpMock.expectOne(`${AUTH_URL}/refresh`).flush({ user: adminMe });
 
       expect(result).toEqual({ ok: true });
     });

@@ -9,15 +9,7 @@ export type ErpStatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger
 @Component({
   selector: 'erp-status',
   standalone: true,
-  template: `
-    <span
-      class="inline-flex items-center gap-1.5 rounded-erp-control border px-2 py-0.5 text-xs font-semibold"
-      [class]="toneClass()"
-    >
-      <span class="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true"></span>
-      <ng-content />
-    </span>
-  `,
+  templateUrl: './erp-status.component.html',
 })
 export class ErpStatusComponent {
   readonly tone = input<ErpStatusTone>('neutral');

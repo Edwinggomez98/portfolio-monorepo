@@ -13,23 +13,7 @@ export type ErpButtonSize = 'sm' | 'md';
   selector: 'erp-button',
   standalone: true,
   host: { class: 'inline-flex' },
-  template: `
-    <button
-      [attr.type]="type()"
-      [disabled]="disabled() || loading()"
-      [attr.aria-busy]="loading() || null"
-      class="inline-flex items-center justify-center gap-2 rounded-erp-control font-semibold leading-none transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50"
-      [class]="sizeClass() + ' ' + variantClass()"
-    >
-      @if (loading()) {
-        <span
-          class="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
-          aria-hidden="true"
-        ></span>
-      }
-      <ng-content />
-    </button>
-  `,
+  templateUrl: './erp-button.component.html',
 })
 export class ErpButtonComponent {
   readonly variant = input<ErpButtonVariant>('primary');

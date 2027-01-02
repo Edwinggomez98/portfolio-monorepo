@@ -9,28 +9,7 @@ import { Component, computed, input } from '@angular/core';
 @Component({
   selector: 'erp-field',
   standalone: true,
-  template: `
-    <div class="space-y-1">
-      <label
-        [for]="inputId()"
-        class="block text-sm font-medium text-erp-text"
-      >
-        {{ label() }}
-        @if (required()) {
-          <span class="text-erp-danger" aria-hidden="true"> *</span>
-          <span class="sr-only">(obligatorio)</span>
-        }
-      </label>
-      <ng-content />
-      @if (error()) {
-        <p [id]="errorId()" class="text-xs text-erp-danger" role="alert">
-          {{ error() }}
-        </p>
-      } @else if (hint()) {
-        <p [id]="hintId()" class="text-xs text-erp-text-muted">{{ hint() }}</p>
-      }
-    </div>
-  `,
+  templateUrl: './erp-field.component.html',
 })
 export class ErpFieldComponent {
   readonly inputId = input.required<string>();

@@ -1,0 +1,182 @@
+<div class="min-h-screen bg-gray-100 dark:bg-darkbg print:bg-white px-4 py-8 print:p-0">
+  <div class="max-w-3xl mx-auto">
+    <!-- Barra de acciones (oculta al imprimir) -->
+    <div class="print:hidden flex flex-wrap items-center justify-between gap-3 mb-4">
+      <button
+        type="button"
+        (click)="back()"
+        class="btn-outline text-xs px-3 py-2"
+      >
+        <app-icon name="arrow-left" [size]="14" />
+        Back to invoices
+      </button>
+      <div class="flex items-center gap-2">
+        <button
+          type="button"
+          (click)="downloadPdf()"
+          [disabled]="downloading() || !invoice()"
+          class="btn-outline text-xs px-3 py-2 disabled:opacity-50"
+        >
+          <app-icon name="download" [size]="14" />
+          {{ downloading() ? 'Generating…' : 'Download PDF' }}
+        </button>
+        <button
+          type="button"
+          (click)="print()"
+          [disabled]="!invoice()"
+          class="btn-primary text-xs px-3 py-2 disabled:opacity-50"
+        >
+          <app-icon name="printer" [size]="14" />
+          Print invoice
+        </button>
+      </div>
+    </div>
+
+    @if (loading()) {
+      <div class="bg-white rounded-2xl shadow-xl p-8 sm:p-12 print:shadow-none print:rounded-none print:p-0" role="status" aria-busy="true" aria-label="Loading invoice">
+        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-gray-100 pb-6">
+          <div class="space-y-2">
+            <div class="skeleton h-6 w-32"></div>
+            <div class="skeleton h-3 w-48"></div>
+          </div>
+          <div class="space-y-2 sm:flex sm:flex-col sm:items-end">
+            <div class="skeleton h-3 w-16"></div>
+            <div class="skeleton h-8 w-24"></div>
+     <div class="skeleton h-3 w-28"></div>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6">
+          <div class="space-y-2">
+     <div class="skeleton h-3 w-20"></div>
+            <div class="skeleton h-4 w-40"></div>
+            <div class="skeleton h-3 w-24"></div>
+          </div>
+          <div class="space-y-2 sm:flex sm:flex-col sm:items-end">
+            <div class="skeleton h-3 w-16"></div>
+            <div class="skeleton h-5 w-20"></div>
+            <div class="skeleton h-3 w-24"></div>
+          </div>
+        </div>
+        <div class="mt-8 space-y-4">
+          @for (i of [1, 2, 3, 4, 5]; track i) {
+            <div class="flex items-center gap-4">
+       <div class="skeleton h-3.5 flex-1"></div>
+       <div class="skeleton h-3.5 w-16"></div>
+       <div class="skeleton h-3.5 w-10"></div>
+              <div class="skeleton h-3.5 w-20"></div>
+       <div class="skeleton h-3.5 w-20"></div>
+            </div>
+   }
+        </div>
+        <div class="mt-6 flex justify-end">
+          <div class="w-full sm:w-72 space-y-3">
+            <div class="flex justify-between">
+              <div class="skeleton h-3 w-20"></div>
+       <div class="skeleton h-3 w-16"></div>
+            </div>
+            <div class="flex justify-between">
+              <div class="skeleton h-3 w-16"></div>
+       <div class="skeleton h-3 w-16"></div>
+            </div>
+            <div class="flex justify-between">
+              <div class="skeleton h-4 w-16"></div>
+       <div class="skeleton h-4 w-20"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    } @else if (error()) {
+      <div class="bg-white rounded-2xl shadow p-8">
+        <p class="flex items-center gap-2 text-sm text-red-600 mb-4"><app-icon name="alert-triangle" [size]="16" /> {{ error() }}</p>
+        <button type="button" (click)="back()" class="btn-outline text-xs px-3 py-2">
+          <app-icon name="arrow-left" [size]="14" /> Back
+        </button>
+      </div>
+    } @else {
+      @if (invoice(); as inv) {
+      <article class="bg-white text-gray-900 rounded-2xl shadow-xl p-8 sm:p-12 print:shadow-none print:rounded-none print:p-0">
+        <!-- Encabezado -->
+        <header class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b-2 border-gray-900 pb-6">
+          <div>
+            <p class="text-2xl font-black tracking-tight">ERP<span class="text-[#1e40af]">.Demo</span></p>
+            <p class="text-xs text-gray-500 mt-1">Portfolio ERP · Inventory, sales &amp; invoicing</p>
+          </div>
+          <div class="sm:text-right">
+            <p class="text-xs uppercase tracking-[0.2em] text-gray-500 font-semibold">Invoice</p>
+            <p class="text-3xl font-black font-mono">#{{ inv.number }}</p>
+            <p class="text-xs text-gray-500 mt-1">Issued {{ inv.issuedAt }}</p>
+          </div>
+        </header>
+
+        <!-- Datos del cliente y pedido -->
+        <section class="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-6 text-sm">
+          <div>
+            <p class="text-[11px] uppercase tracking-wider text-gray-500 font-semibold mb-1">Billed to</p>
+            <p class="font-semibold text-base">{{ order()?.customerName ?? 'Customer' }}</p>
+            <p class="text-xs text-gray-500 mt-0.5">Order #{{ inv.orderId }}</p>
+          </div>
+          <div class="sm:text-right">
+            <p class="text-[11px] uppercase tracking-wider text-gray-500 font-semibold mb-1">Status</p>
+            <span class="inline-block text-xs font-bold px-2.5 py-1 rounded-full bg-green-100 text-green-800">PAID</span>
+            <p class="text-xs text-gray-500 mt-2">Tax rate: {{ inv.taxRateBps / 100 }}%</p>
+          </div>
+        </section>
+
+        <!-- Líneas -->
+        <section class="mt-8">
+          <table class="w-full text-sm border-collapse">
+            <thead>
+              <tr class="border-b border-gray-300 text-left text-[11px] uppercase tracking-wider text-gray-500">
+                <th class="py-2 pr-2">Product</th>
+                <th class="py-2 px-2">SKU</th>
+                <th class="py-2 px-2 text-right">Qty</th>
+                <th class="py-2 px-2 text-right">Unit price</th>
+                <th class="py-2 pl-2 text-right">Line total</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              @for (item of order()?.items ?? []; track item.id) {
+                <tr>
+                  <td class="py-3 pr-2 font-medium">{{ item.productName ?? 'Product #' + item.productId }}</td>
+                  <td class="py-3 px-2 font-mono text-xs text-gray-500">{{ item.productSku ?? '—' }}</td>
+                  <td class="py-3 px-2 text-right font-mono">{{ item.qty }}</td>
+                  <td class="py-3 px-2 text-right font-mono">{{ item.unitPriceCents | cents }}</td>
+                  <td class="py-3 pl-2 text-right font-mono">{{ item.lineTotalCents | cents }}</td>
+                </tr>
+              }
+              @if (!order()?.items?.length) {
+                <tr>
+                  <td colspan="5" class="py-4 text-center text-gray-500 text-xs">No line details available.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </section>
+
+        <!-- Totales congelados -->
+        <section class="mt-6 flex justify-end">
+          <dl class="w-full sm:w-72 text-sm space-y-2">
+            <div class="flex justify-between text-gray-600">
+              <dt>Subtotal</dt>
+              <dd class="font-mono">{{ inv.subtotalCents | cents }}</dd>
+            </div>
+            <div class="flex justify-between text-gray-600">
+              <dt>Tax ({{ inv.taxRateBps / 100 }}%)</dt>
+              <dd class="font-mono">{{ inv.taxCents | cents }}</dd>
+            </div>
+            <div class="flex justify-between border-t-2 border-gray-900 pt-2 text-base font-bold">
+              <dt>Total</dt>
+              <dd class="font-mono">{{ inv.totalCents | cents }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <footer class="mt-10 border-t border-gray-200 pt-4 text-[11px] text-gray-500 flex flex-col sm:flex-row justify-between gap-1">
+          <span>Invoice totals are frozen at issuance and never change if product prices change.</span>
+          <span class="font-mono">ERP.Demo · invoice #{{ inv.number }}</span>
+        </footer>
+      </article>
+      }
+    }
+  </div>
+</div>

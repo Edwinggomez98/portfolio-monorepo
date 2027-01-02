@@ -17,7 +17,6 @@ export interface ErpMeResponse {
 }
 
 export interface LoginResponse {
-  sid: string;
   role: ErpRole;
   email: string;
   user: { id: number; email: string; role: ErpRole };

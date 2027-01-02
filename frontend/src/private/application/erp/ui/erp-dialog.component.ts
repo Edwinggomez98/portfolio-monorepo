@@ -24,37 +24,7 @@ export type ErpDialogSize = 'sm' | 'md' | 'lg' | 'xl';
   selector: 'erp-dialog',
   standalone: true,
   imports: [IconComponent],
-  template: `
-    <dialog
-      #dlg
-      class="w-full rounded-erp-surface border border-erp-line bg-erp-surface p-0 text-erp-text shadow-erp-dialog backdrop:bg-black/50"
-      [class]="sizeClass()"
-      [attr.aria-labelledby]="titleId()"
-      (close)="onNativeClose()"
-      (cancel)="onCancel($event)"
-      (click)="onBackdropClick($event, dlg)"
-    >
-      <div class="p-6">
-        <header class="mb-4 flex items-start justify-between gap-3">
-          <h2 [id]="titleId()" class="text-lg font-semibold text-erp-text">{{ title() }}</h2>
-          <button
-            type="button"
-            (click)="close()"
-            aria-label="Cerrar"
-            class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-erp-control text-erp-text-muted hover:bg-erp-surface-muted hover:text-erp-text"
-          >
-            <app-icon name="x" [size]="18" />
-          </button>
-        </header>
-        <div class="max-h-[70vh] overflow-y-auto">
-          <ng-content />
-        </div>
-        <footer class="mt-4 flex flex-wrap justify-end gap-2">
-          <ng-content select="[erp-dialog-footer]" />
-        </footer>
-      </div>
-    </dialog>
-  `,
+  templateUrl: './erp-dialog.component.html',
 })
 export class ErpDialogComponent implements OnDestroy {
   readonly open = input(false);
