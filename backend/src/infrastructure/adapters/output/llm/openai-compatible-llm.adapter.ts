@@ -11,6 +11,9 @@ import {
 const DEFAULT_BASE_URL = 'https://api.z.ai/api/paas/v4';
 /** Modelo por defecto (sin razonamiento). Configurable con LLM_MODEL. */
 const DEFAULT_MODEL = 'glm-4.7-flash';
+/** Reintentos ante 429/5xx del proveedor (backoff exponencial). */
+const MAX_ATTEMPTS = 3;
+const BASE_RETRY_DELAY_MS = 500;
 
 interface ProviderToolCall {
   id?: string;
@@ -58,28 +61,24 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
         function: {
           name: tool.name,
           description: tool.description,
-          parameters: tool.parameters,
+          // Gemini (endpoint OpenAI-compatible) rechaza con 400 `additionalProperties`
+          // en el schema de las herramientas; el resto de proveedores lo ignoran.
+          parameters: this.sanitizeToolParameters(tool.parameters),
         },
       }));
       body.tool_choice = 'auto';
     }
 
-    let response: Response;
-    try {
-      response = await fetch(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(body),
-      });
-    } catch {
-      throw new LlmUnavailableError('El proveedor LLM no responde');
-    }
+    const response = await this.requestWithRetry(baseUrl, apiKey, body);
 
     if (!response.ok) {
-      throw new LlmUnavailableError(`El proveedor LLM respondió ${response.status}`);
+      const retryAfter = response.headers?.get?.('retry-after');
+      const detail = await this.providerErrorDetail(response);
+      throw new LlmUnavailableError(
+        response.status === 429
+          ? `El proveedor LLM respondió 429 (límite de cuota${retryAfter ? `, reintentar en ${retryAfter}s` : ''}${detail ? `: ${detail}` : ''})`
+          : `El proveedor LLM respondió ${response.status}${detail ? `: ${detail}` : ` (revisa LLM_MODEL/LLM_BASE_URL)`}`,
+      );
     }
 
     let payload: ProviderResponse;
@@ -97,6 +96,101 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
       content: message.content ?? null,
       toolCalls: (message.tool_calls ?? []).map((call) => this.toToolCall(call)),
     };
+  }
+
+  /** Elimina recursivamente `additionalProperties` (y valores undefined) del schema. */
+  private sanitizeToolParameters(schema: Record<string, unknown>): Record<string, unknown> {
+    const clean = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(clean);
+      if (!value || typeof value !== 'object') return value;
+      const out: Record<string, unknown> = {};
+      for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+        if (key === 'additionalProperties' || val === undefined) continue;
+        out[key] = clean(val);
+      }
+      return out;
+    };
+    return clean(schema) as Record<string, unknown>;
+  }
+
+  /**
+   * Extrae un detalle breve del cuerpo de error del proveedor. Cubre los dos
+   * formatos habituales:
+   *  - OpenAI/OpenCode: `{ error: { type, message } }`
+   *  - Google Gemini:   `{ error: { code, message, status } }`
+   * Acotado a 200 chars.
+   */
+  private async providerErrorDetail(response: Response): Promise<string> {
+    try {
+      if (typeof response.text !== 'function') return '';
+      const text = await response.text();
+      if (!text) return '';
+      let message = '';
+      try {
+        const parsed = JSON.parse(text) as {
+          error?: { type?: string; status?: string; message?: string };
+        };
+        const tag = parsed.error?.type || parsed.error?.status;
+        const msg = parsed.error?.message;
+        message = tag && msg ? `${tag}: ${msg}` : msg || tag || text;
+      } catch {
+        message = text;
+      }
+      const clean = message.replace(/\s+/g, ' ').trim().slice(0, 200);
+      return clean;
+    } catch {
+      return '';
+    }
+  }
+
+  /**
+   * Llamada HTTP con reintentos ante 429 y 5xx (el proveedor puede limitar la cuota
+   * o estar saturado de forma transitoria). Respeta `Retry-After` si viene.
+   */
+  private async requestWithRetry(
+    baseUrl: string,
+    apiKey: string,
+    body: Record<string, unknown>,
+  ): Promise<Response> {
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      let response: Response;
+      try {
+        response = await fetch(`${baseUrl}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify(body),
+        });
+      } catch {
+        if (attempt === MAX_ATTEMPTS - 1) {
+          throw new LlmUnavailableError('El proveedor LLM no responde');
+        }
+        await this.delay(attempt);
+        continue;
+      }
+      const retryable = response.status === 429 || response.status >= 500;
+      if (!retryable || attempt === MAX_ATTEMPTS - 1) {
+        return response;
+      }
+      await this.delay(attempt, response);
+    }
+    throw new LlmUnavailableError('El proveedor LLM no responde');
+  }
+
+  /** Backoff exponencial con jitter, respetando `Retry-After` si existe. */
+  private async delay(attempt: number, response?: Response): Promise<void> {
+    const retryAfter = response?.headers?.get?.('retry-after');
+    const retryAfterMs = retryAfter ? Number(retryAfter) * 1000 : NaN;
+    const backoffMs = Number.isFinite(retryAfterMs)
+      ? Math.min(retryAfterMs, 5_000)
+      : BASE_RETRY_DELAY_MS * 2 ** attempt;
+    const jitterMs = Math.floor(Math.random() * 100);
+    await new Promise((resolve) => {
+      const t = setTimeout(resolve, backoffMs + jitterMs);
+      (t as { unref?: () => void }).unref?.();
+    });
   }
 
   private toOpenAiMessage(message: LlmMessage): Record<string, unknown> {

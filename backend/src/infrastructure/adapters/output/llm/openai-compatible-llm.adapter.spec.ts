@@ -100,6 +100,70 @@ describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
     ]);
   });
 
+  it('elimina additionalProperties de los schemas de las tools (compat Gemini)', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test';
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: 'ok' } }] }),
+    });
+    global.fetch = fetchMock as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    await client.complete({
+      messages: [{ role: 'user', content: 'busca' }],
+      tools: [
+        {
+          name: 'buscar_productos',
+          description: 'Busca',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: { type: 'string' },
+              nested: {
+                type: 'object',
+                properties: { a: { type: 'string' } },
+                additionalProperties: false,
+              },
+            },
+            additionalProperties: false,
+          },
+        },
+      ],
+    });
+
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const params = body.tools[0].function.parameters;
+    expect(params.additionalProperties).toBeUndefined();
+    expect(params.properties.nested.additionalProperties).toBeUndefined();
+    expect(params.properties.query).toEqual({ type: 'string' });
+  });
+
+  it('incluye status: message del error de Gemini en el detalle', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test';
+    const fetch400 = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 400,
+      headers: { get: () => null },
+      text: async () =>
+        JSON.stringify({
+          error: { code: 400, message: "Invalid value at 'tools[0].function.parameters'", status: 'INVALID_ARGUMENT' },
+        }),
+    });
+    global.fetch = fetch400 as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    await expect(
+      client.complete({
+        messages: [],
+        tools: [{ name: 't', description: 'd', parameters: { type: 'object' } }],
+      }),
+    ).rejects.toThrow(/INVALID_ARGUMENT: Invalid value at/);
+    expect(fetch400).toHaveBeenCalledTimes(1);
+  });
+
   it('respeta LLM_BASE_URL y LLM_MODEL y mapea mensajes assistant/tool', async () => {
     process.env.ASSISTANT_ENABLED = 'true';
     process.env.LLM_API_KEY = 'llm-test';
@@ -136,6 +200,26 @@ describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
     expect(result).toEqual({ content: 'Listo', toolCalls: [] });
   });
 
+  it('reintenta ante 429 y 5xx y devuelve la respuesta cuando el reintento tiene éxito', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test';
+    const fetchMock = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 429, headers: { get: () => null }, json: async () => ({}) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({ choices: [{ message: { content: 'hola' } }] }),
+      });
+    global.fetch = fetchMock as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    const result = await client.complete({ messages: [], tools: [] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(result).toEqual({ content: 'hola', toolCalls: [] });
+  });
+
   it('proveedor caído (fetch rechaza), HTTP no-2xx o JSON inválido → LlmUnavailableError', async () => {
     process.env.ASSISTANT_ENABLED = 'true';
     process.env.LLM_API_KEY = 'llm-test';
@@ -146,13 +230,30 @@ describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
       LlmUnavailableError,
     );
 
-    global.fetch = jest.fn().mockResolvedValue({
+    const fetch429 = jest.fn().mockResolvedValue({
       ok: false,
       status: 429,
+      headers: { get: () => null },
       json: async () => ({}),
-    }) as never;
+    });
+    global.fetch = fetch429 as never;
     await expect(client.complete({ messages: [], tools: [] })).rejects.toBeInstanceOf(
       LlmUnavailableError,
+    );
+    // 3 intentos (2 reintentos con backoff) ante 429.
+    expect(fetch429).toHaveBeenCalledTimes(3);
+
+    // El detalle del proveedor (p. ej. FreeUsageLimitError de OpenCode) viaja en el mensaje.
+    const fetch429Detail = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      headers: { get: () => null },
+      text: async () =>
+        JSON.stringify({ error: { type: 'FreeUsageLimitError', message: 'Free usage limit reached.' } }),
+    });
+    global.fetch = fetch429Detail as never;
+    await expect(client.complete({ messages: [], tools: [] })).rejects.toThrow(
+      /FreeUsageLimitError: Free usage limit reached/,
     );
 
     global.fetch = jest.fn().mockResolvedValue({
