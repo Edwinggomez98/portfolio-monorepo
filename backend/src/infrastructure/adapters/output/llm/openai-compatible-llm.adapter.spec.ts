@@ -140,6 +140,57 @@ describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
     ).rejects.toThrow(/timeout de 1 ms/);
   });
 
+  it('preserva y reenvía extra_content (thought_signature) de Gemini en el siguiente turno', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test';
+    const signature = 'CiQBEAEaDkEXa2V5U2lnbmF0dXJlPQ==';
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        choices: [
+          {
+            message: {
+              content: null,
+              tool_calls: [
+                {
+                  id: 'call_1',
+                  type: 'function',
+                  function: { name: 'buscar_productos', arguments: '{}' },
+                  extra_content: { google: { thought_signature: signature } },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    });
+    global.fetch = fetchMock as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    const first = await client.complete({
+      messages: [{ role: 'user', content: 'busca' }],
+      tools: [{ name: 'buscar_productos', description: 'd', parameters: { type: 'object' } }],
+    });
+    expect(first.toolCalls[0].providerExtra).toEqual({
+      extra_content: { google: { thought_signature: signature } },
+    });
+
+    // Segundo turno: el mensaje assistant con tool_calls debe llevar el extra_content.
+    await client.complete({
+      messages: [
+        { role: 'user', content: 'busca' },
+        { role: 'assistant', content: null, toolCalls: first.toolCalls },
+        { role: 'tool', content: '{}', toolCallId: 'call_1', name: 'buscar_productos' },
+      ],
+      tools: [{ name: 'buscar_productos', description: 'd', parameters: { type: 'object' } }],
+    });
+    const body2 = JSON.parse(fetchMock.mock.calls[1][1].body);
+    expect(body2.messages[1].tool_calls[0].extra_content).toEqual({
+      google: { thought_signature: signature },
+    });
+  });
+
   it('elimina additionalProperties de los schemas de las tools (compat Gemini)', async () => {
     process.env.ASSISTANT_ENABLED = 'true';
     process.env.LLM_API_KEY = 'llm-test';

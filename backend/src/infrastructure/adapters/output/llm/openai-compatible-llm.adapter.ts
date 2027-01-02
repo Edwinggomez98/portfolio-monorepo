@@ -27,6 +27,9 @@ const DEFAULT_MAX_TOKENS = 600;
 interface ProviderToolCall {
   id?: string;
   function?: { name?: string; arguments?: string };
+  /** Gemini devuelve aquí `{ google: { thought_signature } }`; debe reenviarse. */
+  extra_content?: Record<string, unknown>;
+  thought_signature?: string;
 }
 
 interface ProviderResponse {
@@ -237,11 +240,18 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
       return {
         role: 'assistant',
         content: message.content,
-        tool_calls: message.toolCalls.map((call) => ({
-          id: call.id,
-          type: 'function',
-          function: { name: call.name, arguments: call.arguments },
-        })),
+        tool_calls: message.toolCalls.map((call) => {
+          const toolCall: Record<string, unknown> = {
+            id: call.id,
+            type: 'function',
+            function: { name: call.name, arguments: call.arguments },
+          };
+          // Reenviar el extra del proveedor (p. ej. thought_signature de Gemini 3).
+          if (call.providerExtra) {
+            Object.assign(toolCall, call.providerExtra);
+          }
+          return toolCall;
+        }),
       };
     }
     return { role: message.role, content: message.content ?? '' };
@@ -249,10 +259,18 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
 
   private toToolCall(call: ProviderToolCall): LlmToolCall {
     const args = call.function?.arguments;
-    return {
+    const toolCall: LlmToolCall = {
       id: call.id || `call_${Math.random().toString(36).slice(2, 10)}`,
       name: call.function?.name || '',
       arguments: typeof args === 'string' ? args : JSON.stringify(args ?? {}),
     };
+    // Preservar el extra del proveedor (Gemini 3: extra_content.google.thought_signature)
+    // o una thought_signature plana, para reenviarlo tal cual en el siguiente turno.
+    if (call.extra_content && typeof call.extra_content === 'object') {
+      toolCall.providerExtra = { extra_content: call.extra_content };
+    } else if (typeof call.thought_signature === 'string' && call.thought_signature) {
+      toolCall.providerExtra = { thought_signature: call.thought_signature };
+    }
+    return toolCall;
   }
 }

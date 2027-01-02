@@ -11,6 +11,12 @@ export interface LlmToolCall {
   name: string;
   /** Argumentos JSON en texto tal y como los devuelve el proveedor. */
   arguments: string;
+  /**
+   * Datos opacos del proveedor que deben devolverse tal cual en el siguiente
+   * turno (p. ej. Gemini 3: `extra_content.google.thought_signature`, sin el
+   * cual rechaza el tool call con 400). La aplicación solo lo transporta.
+   */
+  providerExtra?: Record<string, unknown>;
 }
 
 export interface LlmMessage {
