@@ -452,7 +452,7 @@ Respuesta `200`:
 - Herramientas de lectura: `buscar_productos` (búsqueda por SKU/nombre, máx. 10 resultados) y `listar_pedidos` (id, estado, total y fecha; sin nombre de cliente ni emails). Máximo 4 vueltas de herramientas.
 - Herramientas de escritura: `crear_producto` y `pagar_pedido` **solo generan una propuesta firmada** (HMAC-SHA256, 5 min, ligada al usuario autenticado). El chat nunca modifica datos; la propuesta se confirma después con `/confirm`.
 - `429 TooManyRequests`: límite de 10 mensajes/min por usuario o 100/día global; incluye `retryAfterSeconds`.
-- `503 ServiceUnavailable`: `ASSISTANT_ENABLED!=true`, falta `LLM_API_KEY` o el proveedor no responde (incluye su `429` si agota los reintentos). El ERP arranca y navega igual sin clave. Ante `429`/`5xx` del proveedor el adaptador reintenta hasta 3 veces con backoff exponencial y respeta `Retry-After`.
+- `503 ServiceUnavailable`: `ASSISTANT_ENABLED!=true`, falta `LLM_API_KEY` o el proveedor no responde (incluye su `429` si agota los reintentos). El ERP arranca y navega igual sin clave. Ante `429`/`5xx` del proveedor el adaptador reintenta hasta 3 veces con backoff exponencial y respeta `Retry-After`. Cada llamada al proveedor tiene timeout (`LLM_TIMEOUT_MS`, default 25 s) y el chat completo un presupuesto (`ASSISTANT_TOTAL_TIMEOUT_MS`, default 90 s) que evita superar el corte de ~120 s de los proxies.
 - `400`: DTO inválido (p. ej. más de 10 mensajes o rol no permitido).
 
 ### `POST /api/erp/assistant/confirm` — solo admin

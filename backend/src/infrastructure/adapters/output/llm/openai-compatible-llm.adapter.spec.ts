@@ -1,7 +1,14 @@
 ﻿import { OpenAiCompatibleLlmClient } from './openai-compatible-llm.adapter';
 import { LlmUnavailableError } from '../../../../application/ports/output/llm-client.port';
 
-const ENV_KEYS = ['ASSISTANT_ENABLED', 'LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL'] as const;
+const ENV_KEYS = [
+  'ASSISTANT_ENABLED',
+  'LLM_API_KEY',
+  'LLM_BASE_URL',
+  'LLM_MODEL',
+  'LLM_TIMEOUT_MS',
+  'LLM_MAX_TOKENS',
+] as const;
 
 describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
   const saved: Record<string, string | undefined> = {};
@@ -13,6 +20,8 @@ describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
     delete process.env.LLM_API_KEY;
     delete process.env.LLM_BASE_URL;
     delete process.env.LLM_MODEL;
+    delete process.env.LLM_TIMEOUT_MS;
+    delete process.env.LLM_MAX_TOKENS;
   });
 
   afterEach(() => {
@@ -98,6 +107,37 @@ describe('OpenAiCompatibleLlmClient (F5-01/F5-02)', () => {
     expect(result.toolCalls).toEqual([
       { id: 'call_1', name: 'buscar_productos', arguments: '{"query":"lap"}' },
     ]);
+  });
+
+  it('envía max_tokens (LLM_MAX_TOKENS) y respeta LLM_TIMEOUT_MS con abort', async () => {
+    process.env.ASSISTANT_ENABLED = 'true';
+    process.env.LLM_API_KEY = 'llm-test';
+    process.env.LLM_MAX_TOKENS = '321';
+    const fetchMock = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ choices: [{ message: { content: 'ok' } }] }),
+    });
+    global.fetch = fetchMock as never;
+    const client = new OpenAiCompatibleLlmClient();
+
+    await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [] });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(body.max_tokens).toBe(321);
+
+    // Con un timeout de 1 ms, el fetch que nunca resuelve debe terminar en timeout.
+    process.env.LLM_TIMEOUT_MS = '1';
+    process.env.LLM_MAX_TOKENS = '0';
+    global.fetch = jest.fn(
+      (_url: string, init: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        }),
+    ) as never;
+
+    await expect(
+      client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [] }),
+    ).rejects.toThrow(/timeout de 1 ms/);
   });
 
   it('elimina additionalProperties de los schemas de las tools (compat Gemini)', async () => {

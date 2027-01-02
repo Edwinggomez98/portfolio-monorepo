@@ -20,6 +20,13 @@ import {
 
 /** Máximo de vueltas con herramientas antes de pedir una respuesta final. */
 export const ASSISTANT_MAX_TOOL_ROUNDS = 4;
+/**
+ * Presupuesto total de tiempo para el chat (ms). Si se agota, se devuelve lo que
+ * haya (reply/propuestas) sin lanzar más llamadas al LLM. Mantiene la respuesta
+ * por debajo del corte de 120 s de los proxies (p. ej. Vercel).
+ * Configurable con ASSISTANT_TOTAL_TIMEOUT_MS.
+ */
+export const ASSISTANT_DEFAULT_TOTAL_TIMEOUT_MS = 90_000;
 /** Máximo de resultados devueltos por herramienta. */
 export const ASSISTANT_MAX_TOOL_RESULTS = 10;
 
@@ -133,12 +140,20 @@ export class AssistantUseCase {
       { role: 'system', content: SYSTEM_PROMPT },
       ...input.messages.map((m) => ({ role: m.role, content: m.content })),
     ];
+    const totalRaw = Number(process.env.ASSISTANT_TOTAL_TIMEOUT_MS);
+    const totalBudgetMs =
+      Number.isFinite(totalRaw) && totalRaw > 0 ? totalRaw : ASSISTANT_DEFAULT_TOTAL_TIMEOUT_MS;
+    const deadline = Date.now() + totalBudgetMs;
+    const hasBudget = () => Date.now() < deadline;
+    let lastReply: string | null = null;
 
     for (let round = 0; round < ASSISTANT_MAX_TOOL_ROUNDS; round += 1) {
+      if (!hasBudget()) break;
       const completion = await this.llm.complete({ messages, tools: ASSISTANT_TOOLS });
       if (completion.toolCalls.length === 0) {
         return { reply: completion.content ?? '', proposals };
       }
+      lastReply = completion.content ?? lastReply;
       messages.push({
         role: 'assistant',
         content: completion.content ?? null,
@@ -155,6 +170,11 @@ export class AssistantUseCase {
       }
     }
 
+    // Si se acabó el presupuesto no pedimos otra vuelta al modelo: devolvemos lo
+    // que haya (propuestas generadas y/o último texto) para no cortar la conexión.
+    if (!hasBudget()) {
+      return { reply: lastReply ?? 'He tardado demasiado en responder. Inténtalo de nuevo.', proposals };
+    }
     const final: LlmCompletion = await this.llm.complete({ messages, tools: [] });
     return { reply: final.content ?? '', proposals };
   }

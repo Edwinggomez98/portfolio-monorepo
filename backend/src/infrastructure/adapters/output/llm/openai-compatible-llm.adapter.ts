@@ -14,6 +14,15 @@ const DEFAULT_MODEL = 'glm-4.7-flash';
 /** Reintentos ante 429/5xx del proveedor (backoff exponencial). */
 const MAX_ATTEMPTS = 3;
 const BASE_RETRY_DELAY_MS = 500;
+/**
+ * Timeout por llamada al proveedor (ms). Vercel corta las conexiones ociosas
+ * a los 120 s y el asistente hace hasta 5 llamadas; con modelos con "thinking"
+ * (p. ej. Gemini 3) una sola llamada puede tardar decenas de segundos.
+ * Configurable con LLM_TIMEOUT_MS. 0 desactiva el timeout.
+ */
+const DEFAULT_TIMEOUT_MS = 25_000;
+/** Tope de tokens de salida (evita respuestas/thinking eternos). Configurable con LLM_MAX_TOKENS. */
+const DEFAULT_MAX_TOKENS = 600;
 
 interface ProviderToolCall {
   id?: string;
@@ -50,11 +59,15 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
 
     const baseUrl = (process.env.LLM_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, '');
     const model = process.env.LLM_MODEL || DEFAULT_MODEL;
+    const maxTokens = this.numberEnv('LLM_MAX_TOKENS', DEFAULT_MAX_TOKENS);
     const body: Record<string, unknown> = {
       model,
       messages: request.messages.map((m) => this.toOpenAiMessage(m)),
       stream: false,
     };
+    if (maxTokens > 0) {
+      body.max_tokens = maxTokens;
+    }
     if (request.tools.length > 0) {
       body.tools = request.tools.map((tool) => ({
         type: 'function',
@@ -96,6 +109,14 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
       content: message.content ?? null,
       toolCalls: (message.tool_calls ?? []).map((call) => this.toToolCall(call)),
     };
+  }
+
+  /** Lee una variable numérica de entorno con fallback (NaN/ausente → fallback). */
+  private numberEnv(name: string, fallback: number): number {
+    const raw = process.env[name];
+    if (raw === undefined || raw === '') return fallback;
+    const num = Number(raw);
+    return Number.isFinite(num) ? num : fallback;
   }
 
   /** Elimina recursivamente `additionalProperties` (y valores undefined) del schema. */
@@ -154,6 +175,9 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
   ): Promise<Response> {
     for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
       let response: Response;
+      const timeoutMs = this.numberEnv('LLM_TIMEOUT_MS', DEFAULT_TIMEOUT_MS);
+      const controller = new AbortController();
+      const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
       try {
         response = await fetch(`${baseUrl}/chat/completions`, {
           method: 'POST',
@@ -162,13 +186,21 @@ export class OpenAiCompatibleLlmClient implements LlmClient {
             Authorization: `Bearer ${apiKey}`,
           },
           body: JSON.stringify(body),
+          signal: controller.signal,
         });
       } catch {
+        const timedOut = controller.signal.aborted;
         if (attempt === MAX_ATTEMPTS - 1) {
-          throw new LlmUnavailableError('El proveedor LLM no responde');
+          throw new LlmUnavailableError(
+            timedOut
+              ? `El proveedor LLM tardó demasiado (timeout de ${timeoutMs} ms)`
+              : 'El proveedor LLM no responde',
+          );
         }
         await this.delay(attempt);
         continue;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
       const retryable = response.status === 429 || response.status >= 500;
       if (!retryable || attempt === MAX_ATTEMPTS - 1) {
