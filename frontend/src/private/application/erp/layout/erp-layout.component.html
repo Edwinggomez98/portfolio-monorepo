@@ -5,7 +5,7 @@
         <a routerLink="/erp" class="text-lg font-semibold tracking-tight text-gray-900 dark:text-white shrink-0">
           ERP<span class="text-gray-400 dark:text-gray-500">.Demo</span>
         </a>
-        <nav class="hidden md:flex items-center gap-1 text-sm" aria-label="Main">
+        <nav class="hidden lg:flex items-center gap-1 text-sm overflow-x-auto whitespace-nowrap" aria-label="Main">
           @for (item of visibleItems(); track item.link) {
             <a
               [routerLink]="item.link"
@@ -21,9 +21,9 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <span class="hidden sm:flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
-          <app-icon name="user" [size]="14" />
-          <span>{{ auth.user()?.email }}</span>
+        <span class="hidden sm:flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400 min-w-0">
+          <app-icon name="user" [size]="14" class="shrink-0" />
+          <span class="truncate max-w-[10rem] xl:max-w-none">{{ auth.user()?.email }}</span>
           <span class="px-2 py-0.5 rounded-md bg-gray-100 dark:bg-darkbg-surface text-gray-600 dark:text-gray-300">{{ auth.user()?.role }}</span>
         </span>
 
@@ -70,7 +70,7 @@
     </div>
 
     <!-- Nav móvil -->
-    <nav class="md:hidden flex gap-1 px-4 pb-2 text-xs font-medium overflow-x-auto" aria-label="Main">
+    <nav class="lg:hidden flex gap-1 px-4 pb-2 text-xs font-medium overflow-x-auto" aria-label="Main">
       @for (item of visibleItems(); track item.link) {
         <a
           [routerLink]="item.link"
