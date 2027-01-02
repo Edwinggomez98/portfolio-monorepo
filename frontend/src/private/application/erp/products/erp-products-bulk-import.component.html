@@ -32,6 +32,9 @@
           Download the Excel template, fill one product per row and upload it below.
           Up to {{ formatNumber(maxRows) }} rows per file, max {{ maxBytesMb }} MB.
         </p>
+        <a href="/assets/data/erp-products-demo-7000.csv" download="erp-products-demo-7000.csv" class="mt-2 inline-flex text-xs font-medium text-primary dark:text-accent hover:underline">
+          Download 7,000-row demo CSV
+        </a>
       </div>
       <div class="flex gap-2">
         <button type="button" (click)="downloadTemplate('xlsx')" [disabled]="downloading()" class="btn-primary">

@@ -29,13 +29,82 @@ export const SELLER_EMAIL = 'seller@erp.demo';
 
 const RESET_LOCK_KEY = 718281;
 
-const SEED_PRODUCTS = [
-  { sku: 'LAP-001', name: 'Laptop Pro 14" 16GB', description: 'Portátil de trabajo', priceCents: 189900, stock: 12, minStock: 3 },
-  { sku: 'MON-002', name: 'Monitor 27" 4K', description: 'Monitor IPS 4K', priceCents: 64900, stock: 8, minStock: 2 },
-  { sku: 'KEY-003', name: 'Teclado mecánico', description: 'Teclado inalámbrico', priceCents: 12500, stock: 25, minStock: 5 },
-  { sku: 'MOU-004', name: 'Mouse ergonómico', description: 'Mouse inalámbrico', priceCents: 6900, stock: 30, minStock: 5 },
-  { sku: 'HEA-005', name: 'Auriculares studio', description: 'Auriculares con cancelación', priceCents: 24900, stock: 15, minStock: 4 },
-];
+const SEED_CATEGORIES = [
+  { code: 'LAP', name: 'Portátiles', description: 'Equipos portátiles para trabajo y movilidad', basePriceCents: 69900 },
+  { code: 'MON', name: 'Monitores', description: 'Pantallas y monitores para oficina', basePriceCents: 12900 },
+  { code: 'KEY', name: 'Teclados', description: 'Teclados mecánicos, inalámbricos y de oficina', basePriceCents: 1900 },
+  { code: 'MOU', name: 'Ratones', description: 'Ratones y dispositivos apuntadores', basePriceCents: 900 },
+  { code: 'HEA', name: 'Audio', description: 'Auriculares, micrófonos y audio profesional', basePriceCents: 2400 },
+  { code: 'DOC', name: 'Docking y hubs', description: 'Estaciones de acoplamiento y conectividad', basePriceCents: 2900 },
+  { code: 'CAM', name: 'Cámaras', description: 'Webcams y cámaras para videoconferencia', basePriceCents: 3900 },
+  { code: 'NET', name: 'Redes', description: 'Routers, switches y accesorios de red', basePriceCents: 1500 },
+  { code: 'STO', name: 'Almacenamiento', description: 'Discos, SSD y unidades externas', basePriceCents: 1200 },
+  { code: 'CAB', name: 'Cables', description: 'Cables y adaptadores de conectividad', basePriceCents: 300 },
+  { code: 'POW', name: 'Energía', description: 'Cargadores, baterías y protección eléctrica', basePriceCents: 900 },
+  { code: 'PRI', name: 'Impresión', description: 'Impresoras y consumibles de impresión', basePriceCents: 5900 },
+  { code: 'TAB', name: 'Tablets', description: 'Tablets y accesorios móviles', basePriceCents: 12900 },
+  { code: 'ACC', name: 'Accesorios', description: 'Accesorios informáticos y de oficina', basePriceCents: 500 },
+  { code: 'LIC', name: 'Software', description: 'Licencias y soluciones digitales', basePriceCents: 1900 },
+  { code: 'OFF', name: 'Oficina', description: 'Equipamiento y periféricos de oficina', basePriceCents: 1500 },
+  { code: 'SEC', name: 'Seguridad', description: 'Accesorios y dispositivos de seguridad', basePriceCents: 2900 },
+  { code: 'GAM', name: 'Gaming', description: 'Periféricos y equipamiento gaming', basePriceCents: 1900 },
+  { code: 'MOB', name: 'Mobiliario', description: 'Soportes y mobiliario ergonómico', basePriceCents: 2500 },
+  { code: 'CON', name: 'Consumibles', description: 'Consumibles y material de reposición', basePriceCents: 400 },
+] as const;
+
+const PRODUCT_VARIANTS = [
+  'Essential', 'Business', 'Pro', 'Advanced', 'Compact', 'Wireless', 'Plus', 'Premium',
+  'Gen 2', 'Ergonomic', 'USB-C', 'Dual', 'Studio', 'Travel', 'Enterprise',
+  'Ultra', 'Smart', 'Standard', 'Creator', 'Eco', 'Max', 'Slim', 'Performance', 'Flex', 'Office',
+  'Connect', 'Touch', 'Wireless Pro', 'Gen 3', 'Value',
+] as const;
+
+const SEED_PRODUCT_COUNT = 600;
+
+function buildSeedProducts() {
+  const generated = SEED_CATEGORIES.flatMap((category, categoryIndex) =>
+    PRODUCT_VARIANTS.map((variant, variantIndex) => {
+      const sequence = categoryIndex * PRODUCT_VARIANTS.length + variantIndex + 1;
+      const stock = 1 + ((sequence * 17) % 120);
+      const minStock = 4 + ((sequence * 7) % 13);
+      const priceCents = category.basePriceCents + ((sequence * 7919) % 95000);
+      return {
+        sku: `${category.code}-${String(sequence).padStart(4, '0')}`,
+        name: `${category.name} ${variant} ${String(variantIndex + 1).padStart(2, '0')}`,
+        description: `${category.description}. Línea ${variant}; referencia de catálogo ${category.code}-${String(sequence).padStart(4, '0')}.`,
+        priceCents,
+        stock,
+        minStock,
+      };
+    }),
+  );
+
+  // Mantener los SKU y valores del set inicial ayuda a los checks, demos y búsquedas existentes.
+  const products = generated.slice(0, SEED_PRODUCT_COUNT);
+  products[0] = {
+    sku: 'LAP-001', name: 'Laptop Pro 14" 16GB', description: 'Portátil de trabajo',
+    priceCents: 189900, stock: 12, minStock: 3,
+  };
+  products[1] = {
+    sku: 'MON-002', name: 'Monitor 27" 4K', description: 'Monitor IPS 4K',
+    priceCents: 64900, stock: 8, minStock: 2,
+  };
+  products[2] = {
+    sku: 'KEY-003', name: 'Teclado mecánico', description: 'Teclado inalámbrico',
+    priceCents: 12500, stock: 25, minStock: 5,
+  };
+  products[3] = {
+    sku: 'MOU-004', name: 'Mouse ergonómico', description: 'Mouse inalámbrico',
+    priceCents: 6900, stock: 30, minStock: 5,
+  };
+  products[4] = {
+    sku: 'HEA-005', name: 'Auriculares studio', description: 'Auriculares con cancelación',
+    priceCents: 24900, stock: 15, minStock: 4,
+  };
+  return products;
+}
+
+const SEED_PRODUCTS = buildSeedProducts();
 
 /**
  * Reset y seed de datos de demo (ERP.md §8).
@@ -212,18 +281,16 @@ export class ErpResetService implements OnApplicationBootstrap {
       SEED_PRODUCTS.map((p) => productRepo.create(p)),
     );
 
-    for (const product of products) {
-      await moveRepo.save(
-        moveRepo.create({
-          productId: product.id,
-          type: 'IN',
-          qty: product.stock,
-          reason: 'Stock inicial (seed)',
-          refOrderId: null,
-          createdBy: admin.id,
-        }),
-      );
-    }
+    await moveRepo.insert(
+      products.map((product) => ({
+        productId: product.id,
+        type: 'IN',
+        qty: product.stock,
+        reason: 'Stock inicial (seed)',
+        refOrderId: null,
+        createdBy: admin.id,
+      })),
+    );
 
     // Venta de ejemplo PENDING; descuenta stock y registra movimientos OUT
     // para que el libro mayor y products.stock sean coherentes.

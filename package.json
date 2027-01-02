@@ -17,6 +17,7 @@
     "build:all": "npm run build:frontend && npm run build:backend",
     "verify:erp": "npm run build:backend && node scripts/verify-erp.js",
     "verify:erp:pg": "npm run build:backend && node scripts/verify-erp.js --postgres",
+    "generate:erp-demo-csv": "node scripts/generate-erp-demo-csv.js",
     "verify:public-api": "npm run build:backend && node scripts/verify-public-api.js",
     "verify:public-api:pg": "npm run build:backend && node scripts/verify-public-api.js --postgres",
     "verify:iac": "node scripts/verify-iac.js",

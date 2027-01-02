@@ -229,8 +229,9 @@ Domingo 03:00 → ejecutar script reset-demo
 - **Cron del sistema:** `0 3 * * 0 /usr/bin/node dist/jobs/reset-demo.job.js >> /var/log/erp-reset.log 2>&1` (archivo listo en `backend/scripts/reset-demo.cron`; compilar con `npm run build:backend` antes).
 - **GitHub Actions scheduled:** `.github/workflows/demo-maintenance.yml` (`cron: '0 3 * * 0'` y `workflow_dispatch`) ejecuta backup → restore → compare → cifrado → artefacto → reset contra la DB de demo (ver «Mantenimiento semanal (F2-06)» más abajo).
 - **Scheduler de la plataforma:** Railway Cron / Vercel Cron / Fly Machines.
-- **Implementación actual:** `ErpResetService` ejecuta `TRUNCATE` tabla por tabla con `RESTART IDENTITY CASCADE` (reutilizable en PostgreSQL y pg-mem), reinicia `erp_invoice_number_seq`, toma `pg_try_advisory_xact_lock` (conflicto → `409`) y registra cada ejecución en `erp_job_runs`. El entrypoint `src/jobs/reset-demo.job.ts` y `scripts/reset-demo.ts` reutilizan el mismo servicio y aplican los guardrails antes de inicializar Nest/DB. El seed descuenta el stock del pedido de ejemplo y registra su movimiento `OUT` para que el libro mayor sea coherente. La UI de auditoría (admin) muestra `erp_job_runs` y permite lanzar el reset manual.
+- **Implementación actual:** `ErpResetService` ejecuta `TRUNCATE` tabla por tabla con `RESTART IDENTITY CASCADE` (reutilizable en PostgreSQL y pg-mem), reinicia `erp_invoice_number_seq`, toma `pg_try_advisory_xact_lock` (conflicto → `409`) y registra cada ejecución en `erp_job_runs`. El entrypoint `src/jobs/reset-demo.job.ts` y `scripts/reset-demo.ts` reutilizan el mismo servicio y aplican los guardrails antes de inicializar Nest/DB. El seed genera 600 productos repartidos en 20 familias (30 variantes por familia), con precios, niveles de stock y mínimos variados; crea movimientos `IN` iniciales en lote y mantiene una venta de ejemplo cuyo stock y movimientos `OUT` quedan coherentes. La UI de auditoría (admin) muestra `erp_job_runs` y permite lanzar el reset manual.
 - **Backup lógico:** `src/jobs/backup-demo.ts` ejecuta `pg_dump --format=custom` antes del reset cuando `ERP_BACKUP_ENABLED=true` (directorio `ERP_BACKUP_DIR`, por defecto `backend/backups/`). Si el backup falla, el reset se aborta. El cron de `backend/scripts/reset-demo.cron` ya lo activa y apunta a `/var/backups/erp`. Desde F2-06 el dump usa conexión directa (`DATABASE_URL_DIRECT`/`DB_DIRECT_HOST` si `DATABASE_URL` pasa por pooler) y la contraseña va por `PGPASSWORD`, no en argv. Restauración: `pg_restore --clean --if-exists --dbname <url> <archivo>.dump` (dumps custom) o `psql --set ON_ERROR_STOP=1 --file <archivo>.sql` (dumps planos del workflow).
+- **CSV demo descargable:** `frontend/public/assets/data/erp-products-demo-7000.csv` tiene 7.000 productos ficticios válidos para el importador (§15), con el formato de columnas compatible y SKU `DEMO-*` para poder cargarlo también sobre la base con los 600 SKU del seed. Se regenera con `node scripts/generate-erp-demo-csv.js`.
 - **Verificación:** `npm run verify:erp` corre 94 checks contra pg-mem, incluidos idempotencia del reset (dos seguidas), idempotencia HTTP (`Idempotency-Key`), guardrails del servicio y del job compilado (`NODE_ENV=production` y `ALLOW_RESET!=true`), los 21 checks de importación masiva (§15) y los de auth check (`auth/me` con y sin token, `auth/wake` con `instanceId`).
 - **Mantenimiento semanal (F2-06):** `.github/workflows/demo-maintenance.yml` (domingo 03:00 UTC y manual, `concurrency: demo-maintenance`, environment protegido `demo-maintenance`). Orden: `backend/scripts/demo-backup.js` (`pg_dump --format=plain` por conexión directa: `DATABASE_URL_DIRECT`/`DB_DIRECT_HOST` si la URL pasa por pooler) → `backend/scripts/demo-restore.js` (restaura en un Postgres 16 temporal y compara conteos por tabla; si falla, no hay reset) → cifrado `openssl enc -aes-256-cbc -pbkdf2` con `BACKUP_ENCRYPTION_KEY` + comprobación de descifrado → artefacto `erp-demo.sql.gz.enc` + `restore-report.json` (30 días) → `backend/scripts/demo-maintenance.js` (exige `NODE_ENV=demo`, `ALLOW_RESET=true`, `DB_SYNCHRONIZE=false`, `DEMO_RESET_CONFIRM=confirm` y destino autorizado `ERP_RESET_DB_HOST/PORT/NAME`). `reset-demo.cron` usa ya `NODE_ENV=demo` y `DB_SYNCHRONIZE=false`. Helpers y guardrails en `src/jobs/backup-helpers.ts`; la contraseña de la URL sale de argv para `pg_dump`/`psql` (`PGPASSWORD`) y todos los errores se sanean. `verify:erp` cubre los guardrails, la conexión directa, la comparación de conteos y el saneado.
 
@@ -621,11 +622,11 @@ servidor, subida sin bloquear el request y procesamiento por lotes en la cola.
 
 ### Tests
 
-`npm run verify:erp` añade 21 checks de importación masiva (plantilla XLSX
-válida, CSV, RBAC, validación con y sin catálogo, duplicados, 0 filas → 400,
-`202` con jobId, worker `valid_only` y `all_or_nothing`, movimientos `IN` con
-actor, historial de jobs y auditoría `PRODUCT_BULK_IMPORT`). Total: **90
-checks**.
+`npm run verify:erp` incluye checks de importación masiva (plantilla XLSX válida,
+CSV, RBAC, validación con y sin catálogo, duplicados, 0 filas → 400, `202` con
+jobId, worker `valid_only` y `all_or_nothing`, movimientos `IN` con actor,
+historial de jobs y auditoría `PRODUCT_BULK_IMPORT`) y valida el reset idempotente
+con 600 productos. Total actualizado en `verify:erp` al ejecutar el conjunto vigente.
 
 ### Lo que queda fuera (roadmap)
 
@@ -637,7 +638,7 @@ checks**.
 
 ---
 
-Última actualización: 2026-12-26
+Última actualización: 2027-01-02
 Autor: Edwing Gomez
 Licencia: MIT
-Estado de verificación: `npm run verify:erp` → 94 checks OK; build backend OK; build frontend OK; backup lógico integrado en el job de reset; pendientes solo de despliegue/GIF/video según checklist §11.
+Estado de verificación: `npm run verify:erp` → 153 checks OK; build backend OK; build frontend OK (warnings de Angular ya existentes); seed de 600 productos y CSV demo de 7.000 productos disponible; backup lógico integrado en el job de reset; pendientes solo de despliegue/GIF/video según checklist §11.

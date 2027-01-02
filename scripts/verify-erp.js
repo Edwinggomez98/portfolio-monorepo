@@ -280,9 +280,10 @@ const bearer = () => ({});
 
     // 2) Reset idempotente (dos veces seguidas deja el mismo estado)
     const seeded = await resetSvc.reset();
-    assert(seeded.ok === true && seeded.summary.products === 5, 'reset #1 (TRUNCATE + seed) OK');
+    assert(seeded.ok === true && seeded.summary.products === 600, 'reset #1 (TRUNCATE + seed) crea 600 productos');
     const seededAgain = await resetSvc.reset();
-    assert(seededAgain.ok === true && seededAgain.summary.products === 5, 'reset #2 idempotente OK');
+    assert(seededAgain.ok === true && seededAgain.summary.products === 600, 'reset #2 idempotente con 600 productos');
+
 
     // 3) Login (F1-07: cookies por rol; cada jar recibe solo las cookies de su sesión)
     const loginAdmin = await request('POST', '/api/erp/auth/login', {
@@ -322,20 +323,20 @@ const bearer = () => ({});
     const sellerAudit = await request('GET', '/api/erp/audit', null, as('seller'));
     assert(sellerAudit.status === 403, 'seller no puede ver auditoría → 403');
 
-    // 5) Productos: seed 5, listado paginado, crear con stock inicial y movimiento IN real
+    // 5) Productos: seed de 600, listado paginado, crear con stock inicial y movimiento IN real
     const products = await request('GET', '/api/erp/products', null, bearer());
     assert(
-      products.status === 200 && products.body.total === 5 && products.body.items.length === 5,
-      'listado paginado de productos (5 del seed)',
+      products.status === 200 && products.body.total === 600 && products.body.items.length === 50,
+      'listado paginado de productos (600 del seed, página default de 50)',
     );
     const page1 = await request('GET', '/api/erp/products?limit=2&offset=0', null, bearer());
     assert(
-      page1.status === 200 && page1.body.items.length === 2 && page1.body.total === 5,
-      'paginación: limit=2 devuelve 2 items y total=5',
+      page1.status === 200 && page1.body.items.length === 2 && page1.body.total === 600,
+      'paginación: limit=2 devuelve 2 items y total=600',
     );
     const page3 = await request('GET', '/api/erp/products?limit=2&offset=4', null, bearer());
-    assert(page3.status === 200 && page3.body.items.length === 1, 'paginación: offset=4 devuelve el resto (1)');
-    const searched = await request('GET', '/api/erp/products?search=lap', null, bearer());
+    assert(page3.status === 200 && page3.body.items.length === 2, 'paginación: offset=4 devuelve dos productos');
+    const searched = await request('GET', '/api/erp/products?search=Laptop', null, bearer());
     assert(
       searched.status === 200 && searched.body.total === 1 && searched.body.items[0].sku === 'LAP-001',
       'búsqueda por SKU/nombre (ILIKE, insensible a mayúsculas)',
@@ -344,11 +345,11 @@ const bearer = () => ({});
     assert(badLimit.status === 400, 'limit por encima del máximo (200) → 400');
     const summary = await request('GET', '/api/erp/products/summary', null, bearer());
     assert(
-      summary.status === 200 && summary.body.total === 5 && Array.isArray(summary.body.lowStock),
-      'summary devuelve total y lowStock del catálogo',
+      summary.status === 200 && summary.body.total === 600 && Array.isArray(summary.body.lowStock),
+      'summary devuelve total y lowStock del catálogo de 600 productos',
     );
 
-    const seedProduct = products.body.items.find((p) => p.sku === 'LAP-001');
+    const seedProduct = searched.body.items.find((p) => p.sku === 'LAP-001');
     assert(seedProduct.stock === 11, 'la venta de ejemplo del seed descontó stock (12 → 11)');
     const seedMoves = await request('GET', `/api/erp/products/${seedProduct.id}/moves`, null, bearer());
     assert(
@@ -484,7 +485,7 @@ const bearer = () => ({});
     assert(archive.status === 204, 'archivar producto → 204');
     const listAfter = await request('GET', '/api/erp/products', null, bearer());
     assert(
-      listAfter.body.items.length === 5 && !listAfter.body.items.some((p) => p.id === created.body.id),
+      listAfter.body.total === 600 && !listAfter.body.items.some((p) => p.id === created.body.id),
       'producto archivado no aparece en listado paginado',
     );
 
