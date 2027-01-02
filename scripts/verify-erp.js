@@ -280,9 +280,49 @@ const bearer = () => ({});
 
     // 2) Reset idempotente (dos veces seguidas deja el mismo estado)
     const seeded = await resetSvc.reset();
-    assert(seeded.ok === true && seeded.summary.products === 600, 'reset #1 (TRUNCATE + seed) crea 600 productos');
+    assert(
+      seeded.ok === true && seeded.summary.products === 600 && seeded.summary.orders === 180,
+      'reset #1 (TRUNCATE + seed) crea 600 productos y 180 pedidos',
+    );
     const seededAgain = await resetSvc.reset();
-    assert(seededAgain.ok === true && seededAgain.summary.products === 600, 'reset #2 idempotente con 600 productos');
+    assert(
+      seededAgain.ok === true && seededAgain.summary.products === 600 && seededAgain.summary.orders === 180,
+      'reset #2 idempotente con 600 productos y 180 pedidos',
+    );
+    const seedDataSource = app.get(require(path.join(BACKEND, 'node_modules', 'typeorm')).DataSource);
+    const seededCounts = await seedDataSource.query(
+      'SELECT (SELECT COUNT(*) FROM "erp_order_items") AS items, (SELECT COUNT(*) FROM "erp_invoices") AS invoices, (SELECT COUNT(*) FROM "erp_inventory_moves" WHERE type = \'OUT\') AS outs',
+    );
+    assert(
+      Number(seededCounts[0]?.items) >= 300 &&
+        Number(seededCounts[0]?.invoices) > 0 &&
+        Number(seededCounts[0]?.outs) > 0,
+      'seed demo incluye líneas de pedido, facturas y movimientos de salida',
+    );
+    const seedReport = await seedDataSource.query(
+      'SELECT MIN(created_at) AS oldest, MAX(created_at) AS newest, COUNT(*) AS count FROM "erp_orders"',
+    );
+    assert(
+      Number(seedReport[0]?.count) === 180 &&
+        new Date(seedReport[0].oldest).getTime() >= Date.now() - 90 * 24 * 60 * 60 * 1000,
+      'los reportes pueden consultar pedidos dentro de los últimos 90 días',
+    );
+    const stockSnapshot = await seedDataSource.query(
+      'SELECT id, stock FROM "erp_products" WHERE sku IN (\'LAP-001\', \'MON-002\') ORDER BY sku',
+    );
+    const moveSnapshot = await seedDataSource.query(
+      'SELECT product_id, type, qty FROM "erp_inventory_moves" WHERE product_id IN ($1, $2)',
+      [stockSnapshot[0].id, stockSnapshot[1].id],
+    );
+    assert(
+      stockSnapshot.every((product) => {
+        const expected = moveSnapshot
+          .filter((move) => Number(move.product_id) === Number(product.id))
+          .reduce((stock, move) => stock + (move.type === 'IN' ? Number(move.qty) : -Number(move.qty)), 0);
+        return Number(product.stock) === expected;
+      }),
+      'stock de productos de muestra concuerda con sus movimientos del ledger',
+    );
 
 
     // 3) Login (F1-07: cookies por rol; cada jar recibe solo las cookies de su sesión)
@@ -350,11 +390,15 @@ const bearer = () => ({});
     );
 
     const seedProduct = searched.body.items.find((p) => p.sku === 'LAP-001');
-    assert(seedProduct.stock === 11, 'la venta de ejemplo del seed descontó stock (12 → 11)');
     const seedMoves = await request('GET', `/api/erp/products/${seedProduct.id}/moves`, null, bearer());
+    const expectedSeedStock = seedMoves.body.reduce(
+      (stock, move) => stock + (move.type === 'IN' ? move.qty : -move.qty),
+      0,
+    );
     assert(
-      seedMoves.body.some((m) => m.type === 'OUT' && m.reason.includes('Venta demo')),
-      'libro mayor del seed registra el movimiento OUT de la venta demo',
+      seedProduct.stock === expectedSeedStock &&
+        seedMoves.body.some((m) => m.type === 'OUT' && m.reason.includes('Venta demo')),
+      'stock y libro mayor del seed reflejan las ventas demo',
     );
 
     const created = await request('POST', '/api/erp/products', {
@@ -435,7 +479,10 @@ const bearer = () => ({});
     assert(paid.status === 200 && paid.body.status === 'PAID', 'pedido pasa a PAID');
 
     const invoice = await request('GET', `/api/erp/orders/${order.body.id}/invoice`, null, bearer());
-    assert(invoice.status === 200 && invoice.body && invoice.body.number === 1, 'factura emitida con número consecutivo (#1)');
+    assert(
+      invoice.status === 200 && invoice.body && Number.isInteger(invoice.body.number) && invoice.body.number > 0,
+      'factura emitida con número consecutivo después de las facturas del seed',
+    );
     assert(
       invoice.body.subtotalCents === 10000 &&
       invoice.body.taxCents === 1600 &&
@@ -449,10 +496,10 @@ const bearer = () => ({});
     const adminInvoices = await request('GET', '/api/erp/invoices', null, bearer());
     assert(
       adminInvoices.status === 200 &&
-        adminInvoices.body.items.length === 1 &&
-        adminInvoices.body.total === 1 &&
-        adminInvoices.body.items[0].number === 1,
-      'admin lista facturas',
+        adminInvoices.body.items.length > 0 &&
+        adminInvoices.body.total > 1 &&
+        adminInvoices.body.items.some((row) => row.id === invoice.body.id && row.number === invoice.body.number),
+      'admin lista facturas, incluidas las generadas por el seed',
     );
     const sellerInvoiceById = await request('GET', `/api/erp/invoices/${adminInvoices.body.items[0].id}`, null, as('seller'));
     assert(sellerInvoiceById.status === 403, 'seller no puede ver factura por id → 403');

@@ -15,6 +15,7 @@ import { ErpProductEntity } from '../../adapters/output/persistence/entities/erp
 import { ErpInventoryMoveEntity } from '../../adapters/output/persistence/entities/erp-inventory-move.entity';
 import { ErpOrderEntity } from '../../adapters/output/persistence/entities/erp-order.entity';
 import { ErpOrderItemEntity } from '../../adapters/output/persistence/entities/erp-order-item.entity';
+import { ErpInvoiceEntity } from '../../adapters/output/persistence/entities/erp-invoice.entity';
 import { ErpJobRunEntity } from '../../adapters/output/persistence/entities/erp-job-run.entity';
 import { buildErpConfig, ErpConfig } from '../../config/erp.config';
 import { JOB_QUEUE, JobQueue } from '../../../application/ports/output/job-queue.port';
@@ -60,6 +61,8 @@ const PRODUCT_VARIANTS = [
 ] as const;
 
 const SEED_PRODUCT_COUNT = 600;
+const SEED_ORDER_COUNT = 180;
+const SEED_ORDER_STATUSES = ['PENDING', 'PAID', 'SHIPPED', 'CANCELLED', 'REFUNDED'] as const;
 
 function buildSeedProducts() {
   const generated = SEED_CATEGORIES.flatMap((category, categoryIndex) =>
@@ -292,48 +295,105 @@ export class ErpResetService implements OnApplicationBootstrap {
       })),
     );
 
-    // Venta de ejemplo PENDING; descuenta stock y registra movimientos OUT
-    // para que el libro mayor y products.stock sean coherentes.
-    const sample = products.slice(0, 2);
-    const totalCents = sample.reduce((sum, p) => sum + p.priceCents, 0);
+    // Historial demo de 90 días: varios clientes y ambos roles, pedidos con líneas
+    // múltiples, todos los estados y facturas. Las fechas se anclan al seed para que
+    // el dashboard no quede vacío; las cancelaciones tienen salida y reposición.
     const orderRepo = manager.getRepository(ErpOrderEntity);
     const itemRepo = manager.getRepository(ErpOrderItemEntity);
-    const order = await orderRepo.save(
-      orderRepo.create({
-        customerName: 'Cliente Demo SAS',
-        status: 'PENDING',
+    const invoiceRepo = manager.getRepository(ErpInvoiceEntity);
+    const seller = await userRepo.findOneByOrFail({ email: SELLER_EMAIL });
+    const now = new Date();
+    const windowStart = now.getTime() - 89 * 24 * 60 * 60 * 1000;
+    const orders: ErpOrderEntity[] = [];
+    const items: ErpOrderItemEntity[] = [];
+    const moves: ErpInventoryMoveEntity[] = [];
+    const invoices: ErpInvoiceEntity[] = [];
+
+    for (let index = 0; index < SEED_ORDER_COUNT; index += 1) {
+      const orderIndex = index + 1;
+      const status = SEED_ORDER_STATUSES[(orderIndex - 1) % SEED_ORDER_STATUSES.length];
+      const dayOffset = (orderIndex * 17) % 90;
+      const createdAt = new Date(windowStart + dayOffset * 24 * 60 * 60 * 1000);
+      const customerIndex = ((orderIndex * 13) % 48) + 1;
+      const lineCount = orderIndex === 1 ? 2 : 1 + (orderIndex % 3);
+      const selected: Array<{ product: ErpProductEntity; qty: number }> = [];
+      for (let lineIndex = 0; lineIndex < lineCount; lineIndex += 1) {
+        const qty = orderIndex === 1 ? 1 : 1 + ((orderIndex + lineIndex) % 2);
+        const productIndex = orderIndex === 1
+          ? lineIndex
+          : 2 + ((orderIndex * 17 + lineIndex * 53) % (products.length - 2));
+        let product = products[productIndex];
+        if (status !== 'CANCELLED' && product.stock < qty) {
+          product = products.find((candidate) => candidate.stock >= qty) ?? product;
+        }
+        selected.push({ product, qty });
+        product.stock -= qty;
+      }
+      const totalCents = selected.reduce((sum, line) => sum + line.product.priceCents * line.qty, 0);
+      const savedOrder = await orderRepo.save(orderRepo.create({
+        customerName: `Cliente ${String(customerIndex).padStart(3, '0')}`,
+        status,
         totalCents,
-        createdBy: admin.id,
-      }),
-    );
+        createdBy: orderIndex % 2 === 0 ? seller.id : admin.id,
+        createdAt,
+      }));
+      orders.push(savedOrder);
 
-    await itemRepo.save(
-      sample.map((p) =>
-        itemRepo.create({
-          orderId: order.id,
-          productId: p.id,
-          qty: 1,
-          unitPriceCents: p.priceCents,
-          lineTotalCents: p.priceCents,
-        }),
-      ),
-    );
-
-    for (const p of sample) {
-      p.stock -= 1;
-      await productRepo.save(p);
-      await moveRepo.save(
-        moveRepo.create({
-          productId: p.id,
+      for (const line of selected) {
+        items.push(itemRepo.create({
+          orderId: savedOrder.id,
+          productId: line.product.id,
+          qty: line.qty,
+          unitPriceCents: line.product.priceCents,
+          lineTotalCents: line.product.priceCents * line.qty,
+        }));
+        moves.push(moveRepo.create({
+          productId: line.product.id,
           type: 'OUT',
-          qty: 1,
-          reason: `Venta demo pedido #${order.id}`,
-          refOrderId: order.id,
+          qty: line.qty,
+          reason: `Venta demo pedido #${savedOrder.id}`,
+          refOrderId: savedOrder.id,
           createdBy: admin.id,
-        }),
-      );
+          createdAt,
+        }));
+        if (status === 'CANCELLED') {
+          line.product.stock += line.qty;
+          moves.push(moveRepo.create({
+            productId: line.product.id,
+            type: 'IN',
+            qty: line.qty,
+            reason: `Cancelación demo pedido #${savedOrder.id}`,
+            refOrderId: savedOrder.id,
+            createdBy: admin.id,
+            createdAt,
+          }));
+        }
+      }
+
+      if (status === 'PAID' || status === 'SHIPPED' || status === 'REFUNDED') {
+        const sequenceRows: Array<{ nextval: string }> = await manager.query(
+          `SELECT nextval('erp_invoice_number_seq') AS nextval`,
+        );
+        const subtotalCents = totalCents;
+        const taxRateBps = Math.round(erp.taxRate * 100);
+        const taxCents = Math.round((subtotalCents * taxRateBps) / 10_000);
+        invoices.push(invoiceRepo.create({
+          orderId: savedOrder.id,
+          number: Number(sequenceRows[0].nextval),
+          subtotalCents,
+          taxCents,
+          totalCents: subtotalCents + taxCents,
+          taxRateBps,
+          issuedAt: createdAt.toISOString().slice(0, 10),
+        }));
+      }
     }
 
-    return { users: 2, products: products.length, orders: 1 };
+    if (items.length) await itemRepo.insert(items);
+    if (moves.length) await moveRepo.insert(moves);
+    if (invoices.length) await invoiceRepo.insert(invoices);
+    await productRepo.save(products);
+
+    return { users: 2, products: products.length, orders: orders.length };
   }
 }
