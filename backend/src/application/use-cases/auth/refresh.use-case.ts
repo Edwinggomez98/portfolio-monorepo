@@ -60,8 +60,10 @@ export class RefreshUseCase {
     }
 
     const user = await this.users.findById(rotation.userId);
-    if (!user) {
-      throw new UnauthorizedException('Usuario no encontrado');
+    if (!user || !user.active) {
+      // Un usuario desactivado no debe poder renovar su sesión.
+      await this.sessions.revokeSession(sid);
+      throw new UnauthorizedException('Usuario no disponible');
     }
 
     const accessToken = await this.tokens.sign({

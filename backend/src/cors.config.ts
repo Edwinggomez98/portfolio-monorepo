@@ -9,11 +9,21 @@ function parseAllowedOrigins(): string[] {
   return raw.split(',').map(normalizeOrigin).filter(Boolean);
 }
 
+/**
+ * Previews de Vercel del proyecto (no cualquier `*.vercel.app`).
+ *
+ * Con `CORS_ALLOW_VERCEL=true` y `credentials: true`, aceptar cualquier
+ * subdominio de terceros permitiría a una app ajena hacer peticiones
+ * autenticadas con las cookies del usuario. Se exige el prefijo del proyecto
+ * (`CORS_VERCEL_PROJECT`, por defecto el del portfolio).
+ */
 function isVercelPreview(origin: string): boolean {
   if (process.env.CORS_ALLOW_VERCEL !== 'true') return false;
+  const project = (process.env.CORS_VERCEL_PROJECT || 'portfolio-monorepo-two').toLowerCase();
   try {
     const { hostname } = new URL(origin);
-    return hostname.endsWith('.vercel.app');
+    const host = hostname.toLowerCase();
+    return host === `${project}.vercel.app` || host.startsWith(`${project}-`);
   } catch {
     return false;
   }
@@ -39,6 +49,8 @@ export function buildCorsOptions(): CorsOptions {
 
       callback(null, false);
     },
+    // El origen permitido varía por petición: sin Vary las cachés pueden
+    // servir la respuesta de un origen a otro.
     credentials: true,
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'X-API-Key', 'Authorization'],

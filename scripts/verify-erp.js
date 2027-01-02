@@ -74,6 +74,7 @@ function setupEnv() {
     process.env.DEMO_PASSWORD = 'j3kl12j53425a';
     process.env.ERP_ADMIN_EMAIL = process.env.ERP_ADMIN_EMAIL || 'admin@erp.demo';
     process.env.ERP_JWT_SECRET = process.env.ERP_JWT_SECRET || 'test-erp-secret';
+    process.env.ERP_CSRF_SECRET = process.env.ERP_CSRF_SECRET || 'test-csrf-secret';
     process.env.ERP_JWT_TTL = process.env.ERP_JWT_TTL || '15m';
     process.env.ERP_TAX_RATE = process.env.ERP_TAX_RATE || '16';
     process.env.ERP_CURRENCY = process.env.ERP_CURRENCY || 'USD';
@@ -103,6 +104,7 @@ function setupEnv() {
   process.env.DEMO_PASSWORD = 'j3kl12j53425a';
   process.env.ERP_ADMIN_EMAIL = 'admin@erp.demo';
   process.env.ERP_JWT_SECRET = 'test-erp-secret';
+  process.env.ERP_CSRF_SECRET = 'test-csrf-secret';
   process.env.ERP_JWT_TTL = '15m';
   process.env.ERP_TAX_RATE = '16';
   process.env.ERP_CURRENCY = 'USD';
@@ -1749,6 +1751,7 @@ const bearer = () => ({});
     // Logout (F1-01/F1-07): 204, borra cookies y revoca la sesión.
     const refreshBeforeLogout = adminJar.erp_refresh;
     const csrfBeforeLogout = adminJar.erp_csrf;
+    const accessBeforeLogout = adminJar.erp_access;
     const logoutRes = await request('POST', '/api/erp/auth/logout', {}, {}, jars.admin);
     const logoutSetCookie = (logoutRes.headers['set-cookie'] || []).join('\n');
     assert(
@@ -1766,6 +1769,18 @@ const bearer = () => ({});
       jars.anon,
     );
     assert(refreshAfterLogout.status === 401, 'F1-01: tras logout el refresh token queda revocado (401)');
+    // El access token sigue sin caducar, pero la sesión está revocada: /me 401.
+    const meWithRevokedAccess = await request(
+      'GET',
+      '/api/erp/auth/me',
+      null,
+      { Cookie: `erp_access=${accessBeforeLogout}` },
+      jars.anon,
+    );
+    assert(
+      meWithRevokedAccess.status === 401,
+      'F1-01: tras logout el access token ya no vale (sesión revocada, 401)',
+    );
     const meAfterLogout = await request('GET', '/api/erp/auth/me', null, as('anon'), jars.anon);
     assert(meAfterLogout.status === 401, 'F1-01: sin cookies tras logout /me → 401');
 

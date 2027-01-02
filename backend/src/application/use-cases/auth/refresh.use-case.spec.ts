@@ -100,13 +100,26 @@ describe('RefreshUseCase (rotación)', () => {
     expect(sessions.rotateRefresh).not.toHaveBeenCalled();
   });
 
-  it('si la sesión rota pero el usuario ya no existe → 401 sin firmar ni auditar', async () => {
+  it('si la sesión rota pero el usuario ya no existe → revoca la sesión, 401 sin firmar ni auditar', async () => {
     const { sessions, users, tokens, audit, useCase } = makeFakes();
     sessions.rotateRefresh.mockResolvedValue({ status: 'OK', userId: 99 });
     users.findById.mockResolvedValue(null);
 
     await expect(useCase.execute('sid-1.token')).rejects.toBeInstanceOf(UnauthorizedException);
 
+    expect(sessions.revokeSession).toHaveBeenCalledWith('sid-1');
+    expect(tokens.sign).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it('un usuario desactivado no puede renovar: se revoca la sesión y 401', async () => {
+    const { sessions, users, tokens, audit, useCase } = makeFakes();
+    sessions.rotateRefresh.mockResolvedValue({ status: 'OK', userId: 1 });
+    users.findById.mockResolvedValue(new User(1, 'admin@erp.demo', 'hash', 'admin', false));
+
+    await expect(useCase.execute('sid-1.token')).rejects.toBeInstanceOf(UnauthorizedException);
+
+    expect(sessions.revokeSession).toHaveBeenCalledWith('sid-1');
     expect(tokens.sign).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
   });

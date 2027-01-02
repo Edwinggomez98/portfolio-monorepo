@@ -15,6 +15,7 @@ import { Request, Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
 import { IsNotEmpty, IsString, MaxLength } from 'class-validator';
 import { createHmac } from 'crypto';
+import { erpSecretKeys } from '../../config/erp-secrets';
 import { Throttle } from '@nestjs/throttler';
 import { Public } from '../../guards/public.decorator';
 import { CurrentUser, ErpUserContext } from '../../guards/current-user.decorator';
@@ -39,6 +40,9 @@ class LoginRateLimiter {
 
   check(normalizedEmail: string): boolean {
     const now = Date.now();
+    // Purga periódica: sin ella el mapa crece sin límite con cuentas inventadas
+    // (cada login fallido crea una entrada que nunca se borra).
+    this.pruneIfNeeded(now);
     const entry = this.attempts.get(normalizedEmail);
     if (!entry || now - entry.first > this.windowMs) {
       this.attempts.set(normalizedEmail, { count: 1, first: now });
@@ -46,6 +50,13 @@ class LoginRateLimiter {
     }
     entry.count += 1;
     return entry.count <= this.limit;
+  }
+
+  private pruneIfNeeded(now: number): void {
+    if (this.attempts.size < 5_000) return;
+    for (const [key, entry] of this.attempts) {
+      if (now - entry.first > this.windowMs) this.attempts.delete(key);
+    }
   }
 }
 
@@ -93,10 +104,13 @@ export class ErpAuthController {
     };
   }
 
-  /** CSRF = HMAC-SHA256(ERP_CSRF_SECRET, sid) (ERP.md §5.2). */
+  /**
+   * CSRF = HMAC-SHA256(ERP_CSRF_SECRET, sid) (ERP.md §5.2).
+   * Se firma con la clave activa; nunca hay valor por defecto.
+   */
   private csrfFor(sid: string): string {
-    const secret = this.config.get<string>('ERP_CSRF_SECRET') || 'dev-csrf-secret';
-    return createHmac('sha256', secret).update(sid).digest('hex');
+    const [activeKey] = erpSecretKeys('ERP_CSRF_SECRET', (k) => this.config.get<string>(k));
+    return createHmac('sha256', activeKey).update(sid).digest('hex');
   }
 
   private setAuthCookies(res: Response, accessToken: string, refreshToken: string, sid: string): void {
@@ -191,8 +205,9 @@ export class ErpAuthController {
 
     // F1-07: el access token viaja SOLO en la cookie httpOnly __Host-erp_access.
     // El cuerpo no contiene accessToken (Bearer retirado).
+    // F1-07: el cuerpo no lleva `sid`: el identificador de sesión solo viaja
+    // en la cookie httpOnly de refresh, no debe quedar legible desde JavaScript.
     res.json({
-      sid: result.sid,
       user: { id: result.userId, email: result.email, role: result.role },
       demoMode: result.demoMode,
     });
@@ -234,7 +249,6 @@ export class ErpAuthController {
 
     res.json({
       user: { id: result.user.id, email: result.user.email, role: result.user.role },
-      sid: result.sid,
     });
   }
 

@@ -115,13 +115,13 @@ curl -i -c cookies.txt -X POST http://localhost:3000/api/erp/auth/login \
 
 ```json
 {
-  "sid": "<uuid de la sesión>",
   "user": { "id": 1, "email": "admin@erp.demo", "role": "admin" },
   "demoMode": true
 }
 ```
 
-El cuerpo no contiene `accessToken`: el token viaja solo en la cookie httpOnly.
+El cuerpo no contiene `accessToken` ni `sid`: los tokens viajan solo en las cookies httpOnly
+(el `sid` va dentro del refresh token, con `Path=/api/erp/auth`).
 
 ### `POST /api/erp/auth/refresh` — Público (cookie de refresh) · 30 req/min
 
@@ -135,8 +135,9 @@ Rota el refresh token dentro de una transacción (`SELECT ... FOR UPDATE`) y emi
 
 ### `POST /api/erp/auth/logout` — Público (cookies) · CSRF si hay sesión
 
-Revoca la sesión actual (el refresh deja de valer al instante; un access ya emitido puede
-seguir valiendo hasta 15 min) y borra las cookies. Responde `204 No Content`.
+Revoca la sesión y borra las cookies. Responde `204 No Content`. Desde el cierre de sesión
+el refresh deja de valer al instante **y el access token tampoco**: `ErpAuthGuard` consulta
+`erp_sessions` y rechaza (`401`) un token cuya sesión esté revocada o caducada.
 
 ### `GET /api/erp/auth/me` — Autenticado
 

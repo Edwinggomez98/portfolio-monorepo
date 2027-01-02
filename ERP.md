@@ -142,15 +142,18 @@ Nunca hagas `DELETE` físico de un producto con ventas asociadas. Usa soft delet
 | Contraseñas en texto plano | bcrypt/argon2 siempre, incluso para la demo. |
 | SQL injection | Usa el ORM o consultas parametrizadas. Cero concatenación. |
 | JWT sin expiración | Implementado: access token de 15 min en cookie httpOnly (`__Host-erp_access`) + refresh rotativo de 7 días (`__Secure-erp_refresh`, hash SHA-256 en `erp_sessions`). |
-| Tokens accesibles desde JavaScript | Implementado: ningún token se guarda en `localStorage`; el frontend obtiene la identidad de `/api/erp/auth/me`. Al arrancar borra una vez las claves `erp_*` antiguas. |
+| Tokens accesibles desde JavaScript | Implementado: ningún token se guarda en `localStorage`; el frontend obtiene la identidad de `/api/erp/auth/me`. Las respuestas de `login`/`refresh` no devuelven `sid` ni `accessToken`: los tokens viajan solo en cookies httpOnly. Al arrancar borra una vez las claves `erp_*` antiguas. |
 | CSRF | Implementado (`ErpCsrfGuard`): `Origin` exacto en `CORS_ORIGIN` y `X-CSRF-Token` = HMAC-SHA256(`ERP_CSRF_SECRET`, `sid`) en toda mutación de `/api/erp/*`. |
-| Sesión no revocable | Implementado: `POST /api/erp/auth/logout` revoca la sesión; reutilizar un refresh token antiguo revoca la sesión y la rotación es atómica (`SELECT ... FOR UPDATE`). |
+| Sesión no revocable | Implementado: `POST /api/erp/auth/logout` revoca la sesión; reutilizar un refresh token antiguo revoca la sesión y la rotación es atómica (`SELECT ... FOR UPDATE`). `ErpAuthGuard` consulta `erp_sessions` en cada petición: un access token de una sesión revocada o caducada da `401` al instante. |
 | IP real tras proxy | `trust proxy` por número de saltos (`TRUST_PROXY_HOPS`), nunca `true`, más límite de login por cuenta. |
 | CORS abierto | Lista blanca explícita del dominio del frontend. |
 | Endpoints sin autorización | Middleware de auth y middleware de rol por ruta. Verifica en el servidor, no en el cliente. |
 | Datos de otros usuarios | Aunque sea demo, filtra por `user_id`/`tenant` si aplica. |
 | DROP DATABASE accidental | El cronjob nunca hace `DROP`. Ver §8. |
 | Secretos en el repo | `.gitignore` para `.env`. Revisa antes de cada push. |
+| Rotación de secretos | `ERP_JWT_SECRET_PREVIOUS` y `ERP_CSRF_SECRET_PREVIOUS` (lista separada por comas): la clave activa firma, las previas solo verifican, así los tokens/CSRF de antes de rotar siguen valiendo hasta caducar. Sin `_PREVIOUS` la rotación cierra todas las sesiones (esperado ante fuga). Sin clave activa se falla cerrado (`401`/`403`), nunca hay valor por defecto. |
+| Verificación JWT | `JwtAccessTokenService` fija `algorithms: ['HS256']` y exige `iss` y `exp`; `ErpAuthGuard` exige `aud` (un token sin `aud` es `401`). |
+| CORS con credenciales | `CORS_ALLOW_VERCEL=true` solo acepta `portfolio-monorepo-two.vercel.app` y sus previews `portfolio-monorepo-two-*` (`CORS_VERCEL_PROJECT`), no cualquier `*.vercel.app`: con `credentials: true` un tercero podría lanzar peticiones autenticadas. |
 | Logs con datos sensibles | Implementado (F2-03): pino con `requestId` (`X-Request-Id`, solo UUID) y allowlist de cabeceras; nunca se registran cookies, `authorization`, `x-api-key` ni cuerpos de petición; redacción de contraseñas y tokens. |
 | Auditoría manipulable | Implementado (F2-08): triggers `BEFORE UPDATE OR DELETE` en `erp_audit_log` y `erp_inventory_moves` (migración `1798761600009`) que rechazan cambios; el `TRUNCATE` del reset sigue funcionando. El payload de auditoría de pedidos ya no incluye `customerName`. Límite: es append-only para la aplicación; el propietario de la BD puede desactivar los triggers (`ALTER TABLE ... DISABLE TRIGGER`). En `pg-mem` los triggers se omiten. |
 

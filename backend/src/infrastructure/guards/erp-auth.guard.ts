@@ -9,6 +9,10 @@ import {
 import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import { TOKEN_SERVICE, TokenService } from '../../application/ports/output/token-service.port';
+import {
+  SESSION_REPOSITORY,
+  SessionRepository,
+} from '../../application/ports/output/session-repository.port';
 import { Role } from '../../domain/models/user.model';
 import { ROLES_KEY } from './roles.decorator';
 import { IS_PUBLIC_KEY } from './public.decorator';
@@ -33,6 +37,7 @@ export class ErpAuthGuard implements CanActivate {
   constructor(
     private readonly reflector: Reflector,
     @Inject(TOKEN_SERVICE) private readonly tokens: TokenService,
+    @Inject(SESSION_REPOSITORY) private readonly sessions?: SessionRepository,
   ) { }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -67,9 +72,24 @@ export class ErpAuthGuard implements CanActivate {
       throw new UnauthorizedException('Token inválido o expirado');
     }
 
-    // Verificar audiencia (aud). Si no coincide → 401 (F1-01 aceptación).
-    if (payload.aud && payload.aud !== this.expectedAudience()) {
+    // Verificar audiencia (aud). Es obligatoria: un token sin aud no vale.
+    if (!payload.aud || payload.aud !== this.expectedAudience()) {
       throw new UnauthorizedException('Audiencia del token no válida');
+    }
+
+    // Revocación: el logout marca la sesión revocada al instante. Sin esta
+    // comprobación el access token seguiría valiendo hasta sus 15 min.
+    if (this.sessions) {
+      let session = null;
+      try {
+        session = await this.sessions.findSession(payload.sid);
+      } catch {
+        // sid con formato inválido (p. ej. no UUID) → no existe sesión → 401.
+        session = null;
+      }
+      if (!session || session.isRevoked || session.isExpired) {
+        throw new UnauthorizedException('Sesión revocada o caducada');
+      }
     }
 
     request.erpUser = { id: payload.sub, email: payload.email, role: payload.role };

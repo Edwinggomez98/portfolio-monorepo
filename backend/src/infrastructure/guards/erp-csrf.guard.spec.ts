@@ -277,7 +277,8 @@ describe('ErpCsrfGuard', () => {
   });
 
   describe('Bearer', () => {
-    it('las peticiones con Authorization: Bearer quedan exentas de CSRF', async () => {
+    it('con ERP_AUTH_BEARER_ENABLED=true las peticiones con Bearer quedan exentas de CSRF', async () => {
+      process.env.ERP_AUTH_BEARER_ENABLED = 'true';
       const { guard, tokens } = setup();
       const request: TestRequest = {
         method: 'POST',
@@ -289,6 +290,55 @@ describe('ErpCsrfGuard', () => {
       };
       await expect(guard.canActivate(makeContext(request))).resolves.toBe(true);
       expect(tokens.verify).not.toHaveBeenCalled();
+      delete process.env.ERP_AUTH_BEARER_ENABLED;
+    });
+
+    it('con BRearer retirado, un Authorization: Bearer no evita el CSRF', async () => {
+      const { guard } = setup();
+      const request: TestRequest = {
+        method: 'POST',
+        path: '/api/erp/products',
+        headers: {
+          origin: 'https://app.example.com',
+          authorization: 'Bearer cualquier-token',
+        },
+      };
+      await expect(guard.canActivate(makeContext(request))).rejects.toBeInstanceOf(
+        UnauthorizedException,
+      );
+    });
+
+    it('sin ERP_CSRF_SECRET falla cerrado (403), no usa un secreto por defecto', async () => {
+      delete process.env.ERP_CSRF_SECRET;
+      const { guard } = setup();
+      const request: TestRequest = {
+        method: 'POST',
+        path: '/api/erp/products',
+        headers: {
+          origin: 'https://app.example.com',
+          cookie: 'erp_access=access-ok',
+          'x-csrf-token': hmac('sid-1'),
+        },
+      };
+      await expect(guard.canActivate(makeContext(request))).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it('acepta el HMAC de la clave anterior durante la rotación', async () => {
+      process.env.ERP_CSRF_SECRET = 'csrf-secret-nueva';
+      process.env.ERP_CSRF_SECRET_PREVIOUS = SECRET;
+      const { guard } = setup();
+      const request: TestRequest = {
+        method: 'POST',
+        path: '/api/erp/products',
+        headers: {
+          origin: 'https://app.example.com',
+          cookie: 'erp_access=access-ok',
+          'x-csrf-token': hmac('sid-1'),
+        },
+      };
+      await expect(guard.canActivate(makeContext(request))).resolves.toBe(true);
     });
 
     it('Bearer sigue exigiendo Origin válido', async () => {

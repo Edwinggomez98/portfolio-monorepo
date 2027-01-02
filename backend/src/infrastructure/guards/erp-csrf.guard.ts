@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { Request } from 'express';
 import { createHmac, timingSafeEqual } from 'crypto';
 import { TOKEN_SERVICE, TokenService } from '../../application/ports/output/token-service.port';
+import { erpSecretKeys } from '../config/erp-secrets';
 import { IS_PUBLIC_KEY } from './public.decorator';
 
 const MUTATING_METHODS = ['POST', 'PATCH', 'PUT', 'DELETE'];
@@ -59,8 +60,14 @@ export class ErpCsrfGuard implements CanActivate {
     if (path.endsWith('/erp/auth/login')) return true;
 
     // Bearer exento: el token no viaja automáticamente en el navegador.
+    // Solo si el modo Bearer está habilitado; si no, un Bearer falso no debe
+    // saltarse el CSRF (el guard de auth lo rechazará igualmente).
     const authorization = request.headers['authorization'];
-    if (typeof authorization === 'string' && authorization.toLowerCase().startsWith('bearer ')) {
+    if (
+      process.env.ERP_AUTH_BEARER_ENABLED === 'true' &&
+      typeof authorization === 'string' &&
+      authorization.toLowerCase().startsWith('bearer ')
+    ) {
       return true;
     }
 
@@ -84,10 +91,13 @@ export class ErpCsrfGuard implements CanActivate {
       throw new ForbiddenException('Falta la cabecera X-CSRF-Token');
     }
 
-    const expected = this.computeCsrfToken(sid);
+    // Se acepta el HMAC de cualquiera de las claves vigentes (rotación).
     const provided = Buffer.from(csrfToken, 'utf8');
-    const wanted = Buffer.from(expected, 'utf8');
-    if (provided.length !== wanted.length || !timingSafeEqual(provided, wanted)) {
+    const valid = this.csrfCandidates(sid).some((expected) => {
+      const wanted = Buffer.from(expected, 'utf8');
+      return provided.length === wanted.length && timingSafeEqual(provided, wanted);
+    });
+    if (!valid) {
       throw new ForbiddenException('Token CSRF inválido');
     }
 
@@ -155,9 +165,17 @@ export class ErpCsrfGuard implements CanActivate {
     return match ? match[1] : undefined;
   }
 
-  /** CSRF = HMAC-SHA256(ERP_CSRF_SECRET, sid) (ERP.md §5.2). */
-  private computeCsrfToken(sid: string): string {
-    const secret = process.env.ERP_CSRF_SECRET || 'dev-csrf-secret';
-    return createHmac('sha256', secret).update(sid).digest('hex');
+  /**
+   * CSRF = HMAC-SHA256(ERP_CSRF_SECRET, sid) (ERP.md §5.2).
+   * Sin secreto configurado falla cerrado (403), nunca cae a un valor por defecto.
+   */
+  private csrfCandidates(sid: string): string[] {
+    let secrets: string[];
+    try {
+      secrets = erpSecretKeys('ERP_CSRF_SECRET');
+    } catch {
+      throw new ForbiddenException('CSRF no configurado');
+    }
+    return secrets.map((secret) => createHmac('sha256', secret).update(sid).digest('hex'));
   }
 }

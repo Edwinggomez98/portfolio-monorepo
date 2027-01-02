@@ -109,7 +109,7 @@ describe('ErpAuthGuard', () => {
     ).resolves.toBe(true);
   });
 
-  it('un token sin aud se acepta (compatibilidad con tokens antiguos)', async () => {
+  it('un token sin aud se rechaza (401): la audiencia es obligatoria', async () => {
     const { guard, tokens } = setup();
     const { aud: _aud, ...withoutAud } = payload;
     void _aud;
@@ -117,7 +117,7 @@ describe('ErpAuthGuard', () => {
 
     await expect(
       guard.canActivate(makeContext({ headers: { cookie: 'erp_access=token' } })),
-    ).resolves.toBe(true);
+    ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it('en producción lee __Host-erp_access e ignora la cookie de desarrollo', async () => {
@@ -167,6 +167,41 @@ describe('ErpAuthGuard', () => {
     );
 
     expect(tokens.verify).toHaveBeenCalledWith('token-cookie');
+  });
+
+  describe('revocación de sesión', () => {
+    function setupWithSession(session: unknown) {
+      const tokens = { sign: jest.fn(), verify: jest.fn() };
+      tokens.verify.mockResolvedValue(payload);
+      const sessions = { findSession: jest.fn().mockResolvedValue(session) };
+      const guard = new ErpAuthGuard(makeReflector(), tokens as never, sessions as never);
+      return { guard, sessions };
+    }
+
+    it('una sesión revocada invalida el access token aunque no haya caducado', async () => {
+      const { guard } = setupWithSession({ isRevoked: true, isExpired: false });
+
+      await expect(
+        guard.canActivate(makeContext({ headers: { cookie: 'erp_access=token' } })),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('una sesión inexistente invalida el token', async () => {
+      const { guard } = setupWithSession(null);
+
+      await expect(
+        guard.canActivate(makeContext({ headers: { cookie: 'erp_access=token' } })),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('una sesión válida deja pasar y la busca por el sid del token', async () => {
+      const { guard, sessions } = setupWithSession({ isRevoked: false, isExpired: false });
+
+      await expect(
+        guard.canActivate(makeContext({ headers: { cookie: 'erp_access=token' } })),
+      ).resolves.toBe(true);
+      expect(sessions.findSession).toHaveBeenCalledWith('sid-1');
+    });
   });
 
   describe('roles', () => {
